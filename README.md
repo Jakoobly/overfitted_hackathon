@@ -17,7 +17,7 @@ The VHS-Förderfinder helps adult education centres describe a project in chat a
 
 ## Tech stack
 
-Next.js App Router (16), React 19 and TypeScript. The chat route calls `gpt-5.1` through Langdock's OpenAI-compatible Responses API with the OpenAI SDK, and validates requests and model output with Zod. SheetJS CE imports the Excel catalogue locally. The programme page scraper and the app share a SQLite database through Node's built-in `node:sqlite`. See the [architecture overview](docs/architecture.md).
+Next.js App Router (16), React 19 and TypeScript. The chat route calls `gpt-5.1` through Langdock's OpenAI-compatible Responses API with the OpenAI SDK, and validates requests and model output with Zod. SheetJS CE imports the Excel catalogue locally. The app reads the funding catalogue and reviewed page data at runtime from a single SQLite database using Node's built-in `node:sqlite`. See the [architecture overview](docs/architecture.md).
 
 ## Repository structure
 
@@ -29,9 +29,8 @@ src/lib/chat/              Shared API contract (types, Zod schemas)
 src/lib/server/            Langdock access, chat logic, catalogue, checklist, application interview, request guard, scraper database reader
 scripts/                   Excel import, programme page scraper, extraction review, live smoke test
 raw/                       Source documents (Excel, Word)
-data/json/                 Runtime JSON catalogue
 data/ergaenzungen/         Verified application documents per programme
-data/database.sqlite       Scraper database (page snapshots, extractions, review state)
+data/database.sqlite       SQLite catalogue, page sources, snapshots, and review decisions
 mockups/                   Static UI drafts from the first hour
 docs/                      Specification, API contract, architecture, decisions, VHS handoff
 tests/                     Tests
@@ -54,7 +53,9 @@ Run `npm run lint` and `npm run typecheck` before committing. Use `npm run build
 
 Run `npm test` without a Langdock key. It tests the chat route against a simulated Langdock (matching, checklist, application interview, abuse limits, KI outage fallback, scraper database), checks that the catalogue matches the import, and runs the flows of the static mockups. Stop `npm run dev` first, because the tests start their own dev server. GitHub Actions runs the tests and the Next.js build on pushes and pull requests to `main`. `npm run smoke:chat` replays the demo live against a running app with the real key and uses tokens.
 
-Further scripts: `npm run import:catalog` (Excel and Word to JSON catalogue), `npm run scrape` (programme pages into the SQLite database, `--extract` with Langdock, `--report` for the current state) and `npm run review` (approve or discard extracted facts). Details in the [VHS handoff](docs/uebergabe-vhs.md).
+The database is included in the repository and in the production file trace for `/api/chat`. Set `FOERDER_DB_FILE` to use another database file for the app and maintenance scripts.
+
+Further scripts: `npm run import:catalog` (Excel and Word to SQLite catalogue), `npm run scrape` (programme pages into the SQLite database, `--extract` with Langdock, `--report` for the current state) and `npm run review` (approve or discard extracted facts). Details in the [VHS handoff](docs/uebergabe-vhs.md).
 
 ## Collaboration
 

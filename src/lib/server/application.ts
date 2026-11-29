@@ -1,7 +1,7 @@
 // Antragsinterview: feste Fragen je Programm, Formatprüfung im Server, Zusammenfassung am Ende.
 // Das Modell wird nur für Rückfragen der VHS während des Interviews gebraucht.
 import type { ApplicationState, ApplicationValue, ChatResponse, Profile } from "@/lib/chat/contract";
-import { getProgramme, today, type Programme } from "./catalog";
+import { today, type Catalogue, type Programme } from "./catalog";
 
 type Answers = ApplicationState["antworten"];
 type Check = { ok: true; value: ApplicationValue; hinweis?: string } | { ok: false; fehler: string };
@@ -240,8 +240,8 @@ const HELP = "(„überspringen“, „zurück“ oder „abbrechen“ sind jede
 
 export class UnknownApplicationError extends Error {}
 
-export function startApplication(programmeId: string, profile: Profile): ChatResponse {
-  const programme = getProgramme(programmeId);
+export function startApplication(programmeId: string, profile: Profile, catalogue: Catalogue): ChatResponse {
+  const programme = catalogue.get(programmeId);
   if (!programme) throw new UnknownApplicationError(programmeId);
   const questions = questionsFor(programmeId);
   return {
@@ -261,8 +261,8 @@ export function currentQuestion(state: ApplicationState, profile: Profile) {
 /** Sieht die Nachricht nach einer Frage an den Förderfinder aus statt nach einer Antwort? */
 export const isQuestion = (message: string) => /\?\s*$/.test(message.trim());
 
-export function answerStep(state: ApplicationState, message: string, profile: Profile): ChatResponse {
-  const programme = getProgramme(state.programmeId);
+export function answerStep(state: ApplicationState, message: string, profile: Profile, catalogue: Catalogue): ChatResponse {
+  const programme = catalogue.get(state.programmeId);
   if (!programme) throw new UnknownApplicationError(state.programmeId);
   const questions = questionsFor(programme.id);
   const total = questions.length;

@@ -2,7 +2,7 @@
 
 ## Förderfinder lokal starten
 
-Im Repo-Ordner `npm ci` ausführen, den Langdock-Zugang in `.env.local` einrichten und mit `npm run dev` starten. Unter `http://localhost:3000` die Projektidee, Zielgruppe und den Standort der VHS in den Chat eingeben und **Senden** wählen. Das startet die Suche im importierten Förderkatalog. „Antrag vorbereiten“ fügt die Checkliste für das ausgewählte Programm zum Chat hinzu. Für den Funktionstest „Welche Unterlagen brauchen wir?“ eingeben und prüfen, ob sich die Antwort auf das ausgewählte Programm bezieht. Falls mehrere Treffer vorliegen, ein anderes Programm wählen und die Frage wiederholen.
+Im Repo-Ordner `npm ci` ausführen, den Langdock-Zugang in `.env.local` einrichten und mit `npm run dev` starten. Unter `http://localhost:3000` die Projektidee, Zielgruppe und den Standort der VHS in den Chat eingeben und **Senden** wählen. Das startet die Suche im Förderkatalog aus der mitgelieferten Datei `data/database.sqlite`. „Antrag vorbereiten“ fügt die Checkliste für das ausgewählte Programm zum Chat hinzu. Für den Funktionstest „Welche Unterlagen brauchen wir?“ eingeben und prüfen, ob sich die Antwort auf das ausgewählte Programm bezieht. Falls mehrere Treffer vorliegen, ein anderes Programm wählen und die Frage wiederholen.
 
 Im Chat sendet **Enter** die Nachricht. **Umschalt+Enter** fügt einen Zeilenumbruch ein. Die Nachricht erscheint sofort im Verlauf. Darunter steht „Der Förderfinder antwortet …“, bis die Antwort eintrifft. Der Verlauf wächst bis zu einer vom Browserfenster abhängigen Maximalhöhe, sodass das ganze Chatfenster mit Überschrift, Schnellantworten und Eingabefeld auf den Bildschirm passt (geprüft bei 700, 845 und 1000 px Fensterhöhe). Danach scrollen die Nachrichten innerhalb des Chatfensters oberhalb des Eingabefelds. Schlägt der Versand fehl, steht der Text wieder im Eingabefeld.
 
@@ -20,7 +20,7 @@ Nach „Antrag vorbereiten“ fragt der Chat über den Button „Antrag erfassen
 
 ### Automatische Prüfungen
 
-- `npm test` prüft ohne Langdock-Schlüssel die Chat-Route gegen ein simuliertes Langdock: Antwortformat, Treffer nur aus dem Katalog, Anfrage an Langdock (`gpt-5.1`, `store: false`), Fehler 400/403/404/413/429, den Ersatzweg mit HTTP 503 und Katalogliste, die Neubewertung nach einer Korrektur sowie Prüfstand und freigegebene Angaben aus einer Test-Scraper-Datenbank. Außerdem prüft es, dass der Katalog dem Import entspricht, und die Abläufe der statischen Mockups in `mockups/`. Läuft auch in der CI, zusammen mit `npm run build`. Am 19. November 2026 lokal bestanden (39 Tests, alle grün; `npm run build` ebenfalls erfolgreich). Hinweis: Die Tests starten einen eigenen `next dev` und laufen nicht, solange im selben Ordner schon `npm run dev` läuft.
+- `npm test` prüft die Chat-Route mit simuliertem Langdock, darunter Suche, Antragscheckliste, Fehlerantworten und freigegebene Angaben aus SQLite. Die Tests decken auch Änderungen ohne Serverneustart, eine fehlende Datenbank, den Abgleich mit einem frischen Import, den Erhalt der Abrufhistorie und die statischen Mockups ab. Am 29. November 2026 bestanden alle 42 Tests, `npm run lint` und `npm run build`. Der lokale Produktionsbuild lieferte ohne Langdock-Schlüssel alle 24 Programme mit den verfügbaren Prüfständen aus. Der Dateitrace enthält die SQLite-Datei. Vor `npm test` einen laufenden `next dev` im selben Ordner beenden.
 - `npm run smoke:chat` spielt bei laufender App (`npm run dev`, oder `SMOKE_URL=<App-URL>`) den Demo-Ablauf live mit dem echten Schlüssel durch: Projektbeschreibung mit Rückfrage, „Antrag vorbereiten“, Frage nach den Unterlagen und Korrektur des Standorts auf Bayern. Verbraucht Tokens, deshalb nur vor Demo oder Übergabe ausführen. Am 19. November 2026 zweimal vollständig bestanden. Die Treffer schwanken zwischen den Läufen (z. B. nach der Korrektur auf Bayern einmal keine, einmal drei bundesweite Programme). Bei einem Fehlschlag die ausgegebenen Antworten lesen und den Lauf wiederholen.
 
 ## Projekteckdaten korrigieren
@@ -37,32 +37,34 @@ Am 19. November 2026 in Chrome geprüft. Mit dem Demo-Beispiel und Langdock vers
 
 Am 19. November 2026 wurde `gpt-5.1` mit dem Demo-Schlüssel geprüft. Im lokalen Browser-Test führten eine freie Projektbeschreibung und das damalige Demo-Beispiel zu Katalogtreffern und einer gezielten Rückfrage. Nach „Antrag vorbereiten“ erschienen Checklisten im Chat. Die freie Unterlagenfrage bezog sich vor und nach dem Programmwechsel auf den jeweils ausgewählten Treffer. Bei fehlenden Katalogangaben verwies der Chat an die Förderstelle oder die Programmwebsite. Für die ESF-Fachkursförderung Baden-Württemberg nannte er nach der Ergänzung die belegten Antragsunterlagen. [API-Vertrag und Beispiele](api-chat.md)
 
-## Programmseiten aktuell halten (Scraper-Datenbank)
+## Programmseiten aktuell halten
 
-`npm run scrape` ruft die offiziellen Programmseiten ab und legt beim ersten Lauf selbst `data/database.sqlite` an. Die Datei liegt im Repository, damit das Team denselben Stand und dieselben Prüfentscheidungen teilt; die SQLite-Hilfsdateien (`-wal`, `-shm`) ignoriert Git. Vor einem Commit `npm run scrape` beenden, damit alle Änderungen in der Hauptdatei stehen. Da die Datei binär ist, lassen sich parallele Änderungen nicht zusammenführen: Scraper-Läufe und Prüfungen im Team absprechen. Der Server liest diese Datei live, höchstens eine Minute verzögert, ohne Neustart:
+`npm run scrape` liest die aktiven Programmseiten aus der SQLite-Datenbank und speichert dort auch Abrufe und Extraktionen. `npm run import:catalog` legt die Datenbank bei Bedarf an. Das Repository enthält `data/database.sqlite` mit Katalog, Abrufen und Prüfentscheidungen. Import, Scraper-Läufe und Freigaben im Team absprechen und vor dem Commit beenden, da Git parallele Änderungen an der Binärdatei nicht zusammenführen kann. Der Server übernimmt neue Abrufe und Freigaben innerhalb einer Minute.
 
 - Jede Programmkarte zeigt „Programmseite geprüft am …“, nach einer erkannten Änderung zusätzlich „geändert am …“.
 - Nur Extraktionen, die ein Mensch freigegeben hat und deren Zitate wörtlich im Seitentext stehen, fließen in die Suche ein. Sie können ein Programm schließen (kein offener Aufruf, Frist abgelaufen), aber nie öffnen. Ablauf: `npm run scrape -- --extract` (braucht den Langdock-Schlüssel, verbraucht Tokens), dann `npm run scrape -- --report --details` lesen, dann `npm run review -- <ID> geprueft` oder `npm run review -- <ID> verworfen`. `npm run review` ohne Argumente listet offene Extraktionen.
-- Ohne Datei (z. B. wenn sie beim Deployment nicht mit ausgeliefert wird) zeigt die App keine Hinweise und nutzt nur den Katalog. Für einen anderen Ort `FOERDER_DB_FILE` setzen (relativ zum App-Ordner oder absolut).
+- Für einen anderen Speicherort `FOERDER_DB_FILE` in `.env.local` oder in der Serverumgebung setzen (relativ zum App-Ordner oder absolut). App, Import, Scraper und Prüfung verwenden denselben Pfad. Fehlt die Datenbank oder ist der Katalog darin nicht lesbar, liefert der Chat HTTP 503 mit einer Meldung zum Förderkatalog.
 - `SCRAPER_CONTACT` in `.env.local` mit einer Team- oder VHS-Adresse setzen, damit Seitenbetreiber das Team erreichen.
+
+Am 29. November 2026 mit einer lokalen Testseite geprüft. Der Scraper las die Quelle aus SQLite und speicherte den Abruf in derselben Datei. Bericht und Liste offener Extraktionen wurden mit der mitgelieferten Datenbank geprüft.
 
 Stand der Datenbank im Repository (19. November 2026, letzter Lauf gegen 15:14 Uhr): 37 Seiten für alle 24 Programme. Gesperrt: beide CERV-Seiten auf kontaktstelle-cerv.de (robots.txt antwortet mit HTTP 500). Fehler: eine der beiden Wegweiserkurs-Seiten auf vhs-bw.de lieferte eine Fehlerseite. Extraktionen sind gelaufen, **aber noch keine ist freigegeben**: 48 warten auf Prüfung (bei 11 steht mindestens ein Zitat nicht wörtlich im Seitentext), 7 sind verworfen. Bis zur ersten Freigabe zeigt die App nur den Prüfstand, die Suche nutzt nur den Katalog. Im Browser lokal geprüft: 23 von 24 Karten mit Prüfstand (CERV ohne, weil gesperrt), Trefferansicht mit echtem Langdock.
 
-Nicht geprüft: Betrieb mit Datenbank auf einem Hosting. Der Server liest die Datei zur Laufzeit über das Dateisystem und nicht per `import`. Auf Vercel muss sie deshalb ausdrücklich mit ausgeliefert werden (z. B. über `outputFileTracingIncludes` in einer `next.config`), sonst greift der Ausweg „ohne Datei“.
+`next.config.ts` nimmt die Standarddatei `data/database.sqlite` in den Dateitrace für `/api/chat` auf. Bei einem abweichenden `FOERDER_DB_FILE` muss das Hosting die Datei unter diesem Pfad bereitstellen. Bei einem unveränderlichen Deployment, etwa auf Vercel, eine aktualisierte Datenbank committen und neu bereitstellen. Bei einem eingebundenen, beschreibbaren Datenträger kann `npm run import:catalog` dieselbe Datei direkt pflegen. Der Betrieb auf dem VHS-Hosting steht zur Prüfung aus.
 
 ## Förderkatalog aus Excel aktualisieren
 
 Quelle ist `raw/AG Fördermittelguide_Basisbericht.xlsx`, erstes Tabellenblatt (derzeit `Sheet1`, 21 Datenzeilen), plus je Programm ein Word-Dokument in `raw/` (24 Dokumente). Die Dokumente sind die neueren Fassungen und haben Vorrang, Excel füllt Lücken.
 
 1. Die neue Excel-Datei unter demselben Namen in `raw/` ablegen. Diese Spaltenüberschriften müssen in Zeile 1 stehen, sonst bricht der Import mit „Excel: Spalten fehlen: …“ ab: `Name`, `E-Mail`, `Programm-/Fachbereich`, `Förderprogramm`, `Fördergeber`, `Zuordnung Fördergeb` (Land, Bund, Europa oder Andere), `Kurzbeschreibung des Programms (max. 1000 Zeichen):`, `Projektbudget für Antragsteller*innen:`, `Art der Förderung:`, `Link zu weiterführender Programmwebsite:`, `Link zu Projektbeispielen:`, `Sonstige Anmerkungen`.
-2. `npm run import:catalog` ausführen. Das schreibt `data/json/foerderprogramme.json` neu und gibt Warnungen zu leeren oder mehrdeutigen Werten aus. Leere Werte bleiben `null`, jede Angabe behält ihre Herkunft (Excel-Zeile oder Dokument).
-3. `npm test` ausführen (prüft, dass der Katalog dem Import entspricht), dann committen. Der Katalog wird beim Build fest eingebunden: `npm run dev` übernimmt ihn sofort, eine bereitgestellte App braucht eine neue Bereitstellung.
+2. `npm run import:catalog` ausführen. Der Import aktualisiert Programme und aktive Seitenquellen in einer Transaktion. Die Herkunft jeder Angabe, die Abrufhistorie und die Prüfentscheidungen bleiben erhalten. Leere Werte bleiben `null` und der Import meldet Warnungen im Terminal.
+3. `npm test` ausführen und die aktualisierte `data/database.sqlite` zusammen mit geänderten Eingabedateien committen. Der laufende Server liest den neuen Katalog bei der nächsten Anfrage.
 
-Neue Programme bekommen ihre Programmseite automatisch aus `Link zu weiterführender Programmwebsite:` und werden beim nächsten `npm run scrape` mit abgerufen.
+Neue Programme erhalten ihre Programmseite aus `Link zu weiterführender Programmwebsite:`. Abweichende Abrufseiten können in `scripts/scraper-quellen.json` hinterlegt werden und werden beim Import in die Datenbank übernommen.
 
 ## Antragsunterlagen ergänzen
 
-Die Programmdokumente in `raw/` nennen keine Antragsunterlagen. Belegte Unterlagen stehen deshalb je Programm-ID in `data/ergaenzungen/unterlagen.json`, gegliedert nach Einreichung, Antrag, Bereithalten und Pflichten nach der Bewilligung, jeweils mit Quellen-URL und Stand. `npm run import:catalog` übernimmt sie in `data/json/foerderprogramme.json`. Eine unbekannte ID bricht den Import mit Fehlermeldung ab. Aktuell gepflegt: ESF-Fachkursförderung Baden-Württemberg (Antragsvordruck Stand November 2026, Merkblatt Stand September 2026). Vor jeder neuen Förderrunde mit den Vordrucken auf esf-bw.de abgleichen.
+Die Programmdokumente in `raw/` nennen keine Antragsunterlagen. Belegte Unterlagen stehen deshalb je Programm-ID in `data/ergaenzungen/unterlagen.json`, gegliedert nach Einreichung, Antrag, Bereithalten und Pflichten nach der Bewilligung, jeweils mit Quellen-URL und Stand. `npm run import:catalog` übernimmt sie in die jeweilige Programmzeile in SQLite. Eine unbekannte ID bricht den Import mit Fehlermeldung ab. Aktuell gepflegt: ESF-Fachkursförderung Baden-Württemberg (Antragsvordruck Stand November 2026, Merkblatt Stand September 2026). Vor jeder neuen Förderrunde mit den Vordrucken auf esf-bw.de abgleichen.
 
 Treffer und Checkliste erzeugt das Sprachmodell aus dem Katalog. Ist der KI-Zugang gestört (Schlüssel fehlt oder abgelaufen, Langdock nicht erreichbar), meldet der Chat ein Problem mit der Anbindung (HTTP 503) und zeigt alle Programme aus dem Katalog ohne Bewertung. Am 19. November 2026 mit einem ungültigen Schlüssel an Route und Oberfläche geprüft. Die Antragscheckliste nach „Antrag vorbereiten“ setzt Unterlagen, Einreichung, Frist, Programmwebsite und Quellen direkt aus dem Katalog ein. Als erfüllt zeigt sie nur Voraussetzungen, für die das Modell einen tatsächlich im Projektprofil stehenden Wert nennt. Alles andere steht unter „Noch zu klären“. Ob der Wert die Voraussetzung inhaltlich trägt, entscheidet weiterhin das Modell. Am 19. November 2026 wertete es bei der ESF-Fachkursförderung den Standort der VHS als Beleg für den Wohnort der Teilnehmenden und die Größe „klein“ als Beleg für die Mindestfördersumme. Die Fördervoraussetzungen sind deshalb fachlich zu bestätigen. [Technische Entscheidung](decisions.md)
 
@@ -104,7 +106,7 @@ console.log("Langdock OK");
 
 **Geprüfter Stand vom 19. November 2026.** Die an vhs-bw.de angelehnte Oberfläche wurde lokal auf Desktop und Handybreite geprüft. Die Bereitstellung auf dem Hosting, die Verlinkung im internen VHS-Bereich und die Anbindung an das VHS-Login stehen aus.
 
-Für eine Bereitstellung (z. B. Vercel) als Next.js-App: `npm run build` muss durchlaufen (läuft in der CI), serverseitig `LANGDOCK_API_KEY`, `LANGDOCK_BASE_URL` und `LANGDOCK_MODEL` setzen, optional `CHAT_ALLOWED_ORIGINS` und `FOERDER_DB_FILE` (alle Namen in `.env.example`). Zur Scraper-Datenbank auf dem Hosting siehe oben.
+Für eine Bereitstellung (z. B. Vercel) als Next.js-App: `npm run build` muss durchlaufen (läuft in der CI), serverseitig `LANGDOCK_API_KEY`, `LANGDOCK_BASE_URL` und `LANGDOCK_MODEL` setzen, optional `CHAT_ALLOWED_ORIGINS` und `FOERDER_DB_FILE` (alle Namen in `.env.example`). Die Bereitstellung der Katalogdatenbank ist im Abschnitt „Programmseiten aktuell halten“ beschrieben.
 
 ### Geplanter Zugang für VHS-interne Nutzende
 
@@ -118,7 +120,7 @@ Für eine Bereitstellung (z. B. Vercel) als Next.js-App: `npm run build` muss du
 | --- | --- |
 | Oberfläche, Chat-Integration, Gestaltung | Jakob |
 | Chat-Route, Langdock-Anbindung, Antragsinterview, Missbrauchsschutz | Robert |
-| Excel-Import, Katalog, Scraper und Scraper-Datenbank | Rafael |
+| Excel-Import, Katalogdatenbank und Scraper | Rafael |
 
 Für den Betrieb benennt die VHS noch Ansprechpersonen für Datenpflege (Katalog, Freigabe der Extraktionen), Hosting und den Langdock-Zugang.
 
@@ -130,4 +132,4 @@ Für den Betrieb benennt die VHS noch Ansprechpersonen für Datenpflege (Katalog
 - Angaben von den Programmseiten fließen erst nach menschlicher Freigabe ein. Bisher ist keine Extraktion freigegeben.
 - Gesprächsverlauf und Antragsangaben liegen nur im Browser und gehen beim Neuladen verloren.
 - Das Anfrage-Limit zählt je Serverinstanz im Arbeitsspeicher (siehe „Schutz vor Missbrauch“).
-- Die Scraper-Datenbank ist eine Binärdatei im Repository: parallele Änderungen lassen sich nicht zusammenführen.
+- Die Katalogdatenbank ist eine Binärdatei im Repository: parallele Änderungen lassen sich nicht zusammenführen.

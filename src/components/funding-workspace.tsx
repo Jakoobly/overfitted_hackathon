@@ -46,7 +46,7 @@ function formatFrist({ status, datum }: CatalogEntry["frist"]) {
 
 const dayFormat = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Europe/Berlin" });
 
-/** „Programmseite geprüft am …“ aus der Scraper-Datenbank, leer ohne Datenbank. */
+/** „Programmseite geprüft am …“ bei einem erfolgreichen Abruf. */
 function SeitenstandHint({ stand }: { stand: Match["seitenstand"] }) {
   if (!stand) return null;
   return (

@@ -6,7 +6,7 @@ import {
   type ChatUnavailable,
   type Profile,
 } from "@/lib/chat/contract";
-import { catalogEntries } from "@/lib/server/catalog";
+import { catalogEntries, loadCatalogue, type Catalogue } from "@/lib/server/catalog";
 import { answerStep, currentQuestion, isQuestion, startApplication, UnknownApplicationError } from "@/lib/server/application";
 import { handleMessage, handleSelectProgramme, UnknownProgrammeError } from "@/lib/server/chat";
 import { clientIp, MAX_BODY_BYTES, originAllowed, rateLimit } from "@/lib/server/request-guard";
@@ -17,8 +17,8 @@ export const maxDuration = 60;
 const fail = (status: number, error: string) => NextResponse.json<ChatError>({ error }, { status });
 
 /** 503 Service Unavailable: KI gestört, Katalog trotzdem anzeigen. */
-function aiUnavailable(profile: Profile) {
-  const catalog = catalogEntries();
+function aiUnavailable(profile: Profile, catalogue: Catalogue) {
+  const catalog = catalogEntries(catalogue);
   return NextResponse.json<ChatUnavailable>(
     {
       error: "Die KI-Anbindung ist gerade gestört.",
@@ -61,16 +61,24 @@ export async function POST(request: Request) {
   if (!parsed.success) return fail(400, `Ungültige Anfrage: ${parsed.error.issues[0]?.message ?? "unbekannter Fehler"}`);
   const req = parsed.data;
 
+  let catalogue: Catalogue;
   try {
-    if (req.action === "startApplication") return NextResponse.json<ChatResponse>(startApplication(req.programmeId, req.profile));
-    if (req.action === "selectProgramme") return NextResponse.json<ChatResponse>(await handleSelectProgramme(req));
+    catalogue = loadCatalogue();
+  } catch (error) {
+    console.error("chat route: Katalogdatenbank nicht verfügbar", error);
+    return fail(503, "Der Förderkatalog ist gerade nicht verfügbar. Bitte versuchen Sie es später erneut.");
+  }
+
+  try {
+    if (req.action === "startApplication") return NextResponse.json<ChatResponse>(startApplication(req.programmeId, req.profile, catalogue));
+    if (req.action === "selectProgramme") return NextResponse.json<ChatResponse>(await handleSelectProgramme(req, catalogue));
 
     const { application, ...message } = req;
-    if (!application) return NextResponse.json<ChatResponse>(await handleMessage(message));
-    if (!isQuestion(req.message)) return NextResponse.json<ChatResponse>(answerStep(application, req.message, req.profile));
+    if (!application) return NextResponse.json<ChatResponse>(await handleMessage(message, catalogue));
+    if (!isQuestion(req.message)) return NextResponse.json<ChatResponse>(answerStep(application, req.message, req.profile, catalogue));
 
     // Zwischenfrage während der Erfassung: beantworten, dann die offene Frage wiederholen
-    const answer = await handleMessage({ ...message, selectedProgrammeId: application.programmeId });
+    const answer = await handleMessage({ ...message, selectedProgrammeId: application.programmeId }, catalogue);
     return NextResponse.json<ChatResponse>({
       ...answer,
       reply: `${answer.reply}\n\nZurück zur Erfassung – ${currentQuestion(application, answer.profile)}`,
@@ -81,6 +89,6 @@ export async function POST(request: Request) {
     }
     // Fehlender Schlüssel, Netzwerk, Zeitüberschreitung, Langdock-Fehler oder ungültige Modellausgabe
     console.error("chat route: KI nicht erreichbar", error);
-    return aiUnavailable(req.profile);
+    return aiUnavailable(req.profile, catalogue);
   }
 }

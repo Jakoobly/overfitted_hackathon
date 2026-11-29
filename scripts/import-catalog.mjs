@@ -1,4 +1,4 @@
-// Importiert die Förderprogramme aus raw/ in einen einheitlichen JSON-Katalog.
+// Importiert die Förderprogramme aus raw/ in die SQLite-Katalogdatenbank.
 //
 //   npm run import:catalog
 //
@@ -10,10 +10,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
+import { localFundingDbPath, openFundingDb } from '../src/lib/server/funding-db.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const RAW = path.join(ROOT, 'raw');
-const OUT = process.env.CATALOG_OUT ?? path.join(ROOT, 'data/json/foerderprogramme.json');
+const DB_FILE = localFundingDbPath(ROOT);
 const EXCEL = 'AG Fördermittelguide_Basisbericht.xlsx';
 const ERGAENZUNGEN = process.env.CATALOG_ERGAENZUNGEN ?? path.join(ROOT, 'data/ergaenzungen/unterlagen.json');
 
@@ -285,17 +286,77 @@ function build() {
     p.quellen.push(...quellen);
   }
 
-  return {
-    schemaVersion: 1,
-    erzeugt: new Date().toISOString().slice(0, 10),
-    quelle: { excel: `raw/${EXCEL}`, blatt: sheet, dokumente: docs.length, excelZeilen: excelRows.length },
-    hinweis: 'Automatisch aus raw/ erzeugt (npm run import:catalog). Nicht von Hand bearbeiten. Dokumentwerte haben Vorrang vor Excel. null bedeutet: in den Quellen nicht eindeutig angegeben.',
-    programme,
-  };
+  if (!programme.length) throw new Error('Der Import enthält keine Förderprogramme.');
+  return programme;
 }
 
-const catalog = build();
-fs.mkdirSync(path.dirname(OUT), { recursive: true });
-fs.writeFileSync(OUT, JSON.stringify(catalog, null, 2) + '\n');
-console.log(`${catalog.programme.length} Programme → ${path.relative(ROOT, OUT)}`);
+function writeCatalogue(programme) {
+  const { quellen: overrides } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'scraper-quellen.json'), 'utf8'));
+  for (const id of Object.keys(overrides)) {
+    if (!programme.some((p) => p.id === id)) warn(`scraper-quellen.json: unbekannte Programm-ID ${id}`);
+  }
+
+  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+  const db = openFundingDb(DB_FILE, false);
+  try {
+    // Die veröffentlichte Datenbank muss auch auf einem schreibgeschützten Dateisystem lesbar sein.
+    db.exec('PRAGMA journal_mode = DELETE');
+    db.exec(`BEGIN IMMEDIATE;
+  CREATE TABLE IF NOT EXISTS programme (
+    id            TEXT PRIMARY KEY,
+    position      INTEGER NOT NULL UNIQUE,
+    daten         TEXT NOT NULL CHECK (json_valid(daten) AND json_extract(daten, '$.id') IS id)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS quellen (
+    id            INTEGER PRIMARY KEY,
+    url           TEXT NOT NULL UNIQUE,
+    programm_id   TEXT NOT NULL,
+    typ           TEXT NOT NULL CHECK (typ IN ('programmseite', 'projektbeispiele')),
+    aktiv         INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS abrufe (
+    id             INTEGER PRIMARY KEY,
+    quelle_id      INTEGER NOT NULL REFERENCES quellen(id),
+    zeitpunkt      TEXT NOT NULL,
+    ergebnis       TEXT NOT NULL CHECK (ergebnis IN ('neu', 'geaendert', 'unveraendert', 'gesperrt', 'uebersprungen', 'fehler')),
+    http_status    INTEGER,
+    content_type   TEXT,
+    etag           TEXT,
+    last_modified  TEXT,
+    text_hash      TEXT,
+    text           TEXT,          -- nur bei neu/geaendert gespeichert
+    hinweis        TEXT
+  );
+  CREATE INDEX IF NOT EXISTS abrufe_quelle ON abrufe(quelle_id, zeitpunkt);
+  CREATE TABLE IF NOT EXISTS extraktionen (
+    id              INTEGER PRIMARY KEY,
+    abruf_id        INTEGER NOT NULL REFERENCES abrufe(id),
+    programm_id     TEXT NOT NULL,
+    zeitpunkt       TEXT NOT NULL,
+    modell          TEXT NOT NULL,
+    daten           TEXT NOT NULL,  -- JSON nach EXTRACT_SCHEMA
+    belege_geprueft INTEGER NOT NULL, -- 1 = alle Belege wörtlich im Seitentext gefunden
+    status          TEXT NOT NULL DEFAULT 'neu' CHECK (status IN ('neu', 'geprueft', 'uebernommen', 'verworfen'))
+  );
+  DELETE FROM programme;
+  UPDATE quellen SET aktiv = 0;
+`);
+    const insertProgramme = db.prepare('INSERT INTO programme (id, position, daten) VALUES (?, ?, ?)');
+    const upsertSource = db.prepare(`
+      INSERT INTO quellen (url, programm_id, typ) VALUES (?, ?, 'programmseite')
+      ON CONFLICT(url) DO UPDATE SET programm_id = excluded.programm_id, typ = excluded.typ, aktiv = 1`);
+    for (const [position, p] of programme.entries()) {
+      insertProgramme.run(p.id, position, JSON.stringify(p));
+      const urls = overrides[p.id]?.urls ?? [p.links.programmwebsite].filter(Boolean);
+      for (const url of urls) upsertSource.run(url, p.id);
+    }
+    db.exec('COMMIT');
+  } finally {
+    db.close(); // Bei einem Fehler wird die offene Transaktion zurückgerollt.
+  }
+}
+
+const programme = build();
+writeCatalogue(programme);
+console.log(`${programme.length} Programme → ${path.relative(ROOT, DB_FILE)}`);
 if (warnings.length) console.log(`\nHinweise (${warnings.length}):\n` + warnings.map((w) => '  - ' + w).join('\n'));

@@ -2,7 +2,7 @@
 
 Typen: [`src/lib/chat/contract.ts`](../src/lib/chat/contract.ts). Der Browser hält Verlauf, Profil und Programmauswahl und schickt sie bei jeder Anfrage mit. Antwortzeit live etwa 5–10 Sekunden.
 
-Treffer, Rückfragen und Checkliste erzeugt das Modell über Langdock (`gpt-5.1`, Responses API, `store: false`) aus dem Katalog `data/json/foerderprogramme.json`. Der Server prüft Anfrage, Profil und Modellausgabe mit Zod und verwirft Treffer-IDs, die nicht im Katalog stehen.
+Treffer, Rückfragen und Checkliste erzeugt das Modell über Langdock (`gpt-5.1`, Responses API, `store: false`) aus dem Katalog in `data/database.sqlite`. Der Server prüft Anfrage, Profil und Modellausgabe mit Zod und verwirft Treffer-IDs, die nicht im Katalog stehen.
 
 ## Aktion `message`
 
@@ -113,7 +113,9 @@ Antwort `{ "error": "<kurze Meldung auf Deutsch>" }`, direkt anzeigbar.
 | 404 | `programmeId` nicht im Katalog |
 | 413 | Anfrage größer als 100 KB |
 | 429 | Mehr als 20 Anfragen pro Minute von derselben IP, mit `Retry-After` in Sekunden |
-| 503 | KI-Anbindung gestört, siehe unten |
+| 503 | KI-Anbindung gestört oder Katalogdatenbank fehlt bzw. ist nicht lesbar |
+
+Fehlt die Katalogdatenbank oder kann der Server sie nicht lesen, antwortet er mit HTTP 503 und `{ "error": "Der Förderkatalog ist gerade nicht verfügbar. Bitte versuchen Sie es später erneut." }`.
 
 ## KI nicht erreichbar (503)
 
@@ -142,6 +144,6 @@ Fehlt der Schlüssel, ist Langdock nicht erreichbar, läuft der Aufruf in eine Z
 }
 ```
 
-`seitenstand` (Treffer und Katalog) stammt aus der Scraper-Datenbank `data/database.sqlite`: letzter erfolgreicher Abruf der Programmseite und letzte erkannte Änderung, beides ISO-Zeitpunkte. `null`, wenn keine Datenbank vorliegt oder die Seite nie abgerufen wurde.
+`seitenstand` (Treffer und Katalog) stammt aus `data/database.sqlite` und enthält den letzten erfolgreichen Abruf der Programmseite und die letzte erkannte Änderung als ISO-Zeitpunkte. Ohne erfolgreichen Abruf ist `seitenstand` gleich `null`.
 
 Oberfläche: Bei `code === "KI_NICHT_ERREICHBAR"` `reply` als Chatnachricht anzeigen und `catalog` statt der Trefferkarten listen, ohne Status-Badge, weil nichts bewertet wurde. Die Nachricht der VHS bleibt im Verlauf, damit sie sie später erneut senden kann.

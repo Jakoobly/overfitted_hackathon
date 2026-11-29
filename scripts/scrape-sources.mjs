@@ -1,5 +1,5 @@
 // Ruft die Programmseiten der 24 Programme ab, erkennt Änderungen und speichert alles in SQLite.
-// Je Programm links.programmwebsite aus dem Katalog oder die Ersatzseiten aus scripts/scraper-quellen.json.
+// Ruft die aktiven Quellen aus dem letzten Katalogimport ab.
 // Links auf den Seiten werden nicht verfolgt.
 //
 //   npm run scrape                     alle Programmseiten abrufen
@@ -15,18 +15,16 @@
 // Domains laufen parallel, Seiten derselben Domain nacheinander. Bedingte Abrufe (ETag,
 // Last-Modified) vermeiden unnötige Übertragungen.
 //
-// Die Datenbank (data/database.sqlite) liegt im Repository und wird bei Bedarf neu angelegt. Extrahierte Angaben
+// Die Datenbank (data/database.sqlite) liegt im Repository und wird beim Katalogimport befüllt. Extrahierte Angaben
 // landen als Vorschlag in der Tabelle extraktionen und werden nicht automatisch in den Katalog
 // übernommen. Ein Mensch prüft sie vorher anhand des Belegs.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { localFundingDbPath, openFundingDb } from '../src/lib/server/funding-db.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const CATALOG = path.join(ROOT, 'data/json/foerderprogramme.json');
-const DB_FILE = path.join(ROOT, 'data/database.sqlite');
-const ENV_FILE = path.join(ROOT, '.env.local');
+const DB_FILE = localFundingDbPath(ROOT);
 const MIN_DELAY_S = 5;
 const MAX_DELAY_S = 60; // längere Crawl-delays: Seite in diesem Lauf überspringen
 const TIMEOUT_MS = 30_000;
@@ -43,49 +41,16 @@ const opt = {
   only: args.flatMap((a, i) => (a === '--only' && args[i + 1] ? [args[i + 1]] : [])),
 };
 
-if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 const contact = process.env.SCRAPER_CONTACT?.trim();
 const USER_AGENT = `vhs-foerderfinder/0.1 (+https://github.com/Jakoobly/overfitted_hackathon${contact ? '; ' + contact : ''})`;
 const ROBOTS_TOKEN = 'vhs-foerderfinder';
 
 // ---------- Datenbank ----------
-const db = new DatabaseSync(DB_FILE);
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  CREATE TABLE IF NOT EXISTS quellen (
-    id            INTEGER PRIMARY KEY,
-    url           TEXT NOT NULL UNIQUE,
-    programm_id   TEXT NOT NULL,
-    typ           TEXT NOT NULL CHECK (typ IN ('programmseite', 'projektbeispiele')),
-    aktiv         INTEGER NOT NULL DEFAULT 1
-  );
-  CREATE TABLE IF NOT EXISTS abrufe (
-    id             INTEGER PRIMARY KEY,
-    quelle_id      INTEGER NOT NULL REFERENCES quellen(id),
-    zeitpunkt      TEXT NOT NULL,
-    ergebnis       TEXT NOT NULL CHECK (ergebnis IN ('neu', 'geaendert', 'unveraendert', 'gesperrt', 'uebersprungen', 'fehler')),
-    http_status    INTEGER,
-    content_type   TEXT,
-    etag           TEXT,
-    last_modified  TEXT,
-    text_hash      TEXT,
-    text           TEXT,          -- nur bei neu/geaendert gespeichert
-    hinweis        TEXT
-  );
-  CREATE INDEX IF NOT EXISTS abrufe_quelle ON abrufe(quelle_id, zeitpunkt);
-  CREATE TABLE IF NOT EXISTS extraktionen (
-    id              INTEGER PRIMARY KEY,
-    abruf_id        INTEGER NOT NULL REFERENCES abrufe(id),
-    programm_id     TEXT NOT NULL,
-    zeitpunkt       TEXT NOT NULL,
-    modell          TEXT NOT NULL,
-    daten           TEXT NOT NULL,  -- JSON nach EXTRACT_SCHEMA
-    belege_geprueft INTEGER NOT NULL, -- 1 = alle Belege wörtlich im Seitentext gefunden
-    status          TEXT NOT NULL DEFAULT 'neu' CHECK (status IN ('neu', 'geprueft', 'uebernommen', 'verworfen'))
-  );
-`);
-
+if (!fs.existsSync(DB_FILE)) {
+  console.error(`Keine Datenbank unter ${DB_FILE}. Zuerst npm run import:catalog ausführen.`);
+  process.exit(1);
+}
+const db = openFundingDb(DB_FILE, opt.report);
 const now = () => new Date().toISOString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -148,30 +113,23 @@ function report() {
   }
 }
 
-if (opt.report) { report(); process.exit(0); }
-
-// ---------- Quellen aus dem Katalog ----------
-const catalog = JSON.parse(fs.readFileSync(CATALOG, 'utf8'));
-const OVERRIDES = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'scraper-quellen.json'), 'utf8')).quellen;
-for (const id of Object.keys(OVERRIDES)) if (!catalog.programme.some((p) => p.id === id)) console.warn(`scraper-quellen.json: unbekannte Programm-ID ${id}`);
-const upsertSource = db.prepare(`
-  INSERT INTO quellen (url, programm_id, typ) VALUES (?, ?, ?)
-  ON CONFLICT(url) DO UPDATE SET programm_id = excluded.programm_id, typ = excluded.typ, aktiv = 1
-  RETURNING id`);
-// Nur bei einem vollen Lauf: Quellen, die nicht mehr im Katalog stehen, als inaktiv markieren
-if (!opt.only.length) db.exec('UPDATE quellen SET aktiv = 0');
-const sources = [];
-for (const p of catalog.programme) {
-  if (opt.only.length && !opt.only.includes(p.id)) continue;
-  // Je Programm die offizielle Programmseite, außer scraper-quellen.json nennt bessere Seiten.
-  // Projektbeispiele und Links auf den Seiten werden nicht abgerufen.
-  const urls = OVERRIDES[p.id]?.urls ?? [p.links.programmwebsite].filter(Boolean);
-  for (const url of urls) {
-    const { id } = upsertSource.get(url, p.id, 'programmseite');
-    if (!sources.some((s) => s.url === url)) sources.push({ id, url, programmId: p.id, typ: 'programmseite' });
-  }
+if (opt.report) {
+  report();
+  db.close();
+  process.exit(0);
 }
-if (opt.only.length && !sources.length) { console.error(`Keine Quellen für: ${opt.only.join(', ')}`); process.exit(1); }
+
+// ---------- Quellen aus der Datenbank ----------
+const sources = db.prepare(`
+  SELECT q.id, q.url, q.programm_id AS programmId, q.typ
+  FROM quellen q JOIN programme p ON p.id = q.programm_id
+  WHERE q.aktiv = 1 AND q.typ = 'programmseite'
+  ORDER BY p.position, q.id`).all().filter((source) => !opt.only.length || opt.only.includes(source.programmId));
+if (opt.only.length && !sources.length) {
+  console.error(`Keine Quellen für: ${opt.only.join(', ')}`);
+  db.close();
+  process.exit(1);
+}
 
 // ---------- robots.txt (RFC 9309, vereinfacht) ----------
 function parseRobots(text) {

@@ -5,10 +5,13 @@
 //
 // Verbraucht Langdock-Tokens und läuft deshalb nicht in der CI. Modellantworten schwanken;
 // bei einem Fehlschlag die ausgegebenen Antworten lesen und den Lauf ggf. wiederholen.
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { localFundingDbPath, openFundingDb, readProgrammes } from "../src/lib/server/funding-db.mjs";
 
 const BASE = (process.env.SMOKE_URL ?? "http://localhost:3000").replace(/\/$/, "");
-const catalog = JSON.parse(readFileSync(new URL("../data/json/foerderprogramme.json", import.meta.url), "utf8")).programme;
+const db = openFundingDb(localFundingDbPath(fileURLToPath(new URL("..", import.meta.url))));
+const catalog = readProgrammes(db);
+db.close();
 const ESF = "esf-fachkursfoerderung-baden-wuerttemberg";
 const todayIso = new Date().toISOString().slice(0, 10);
 const closed = new Set(catalog.filter((p) => p.frist.status === "kein_aufruf" || (p.frist.status === "datum" && p.frist.datum < todayIso)).map((p) => p.id));
@@ -44,7 +47,7 @@ async function send(title, request, userText) {
     process.exit(2);
   }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  if (response.status === 503) {
+  if (response.status === 503 && data.code === "KI_NICHT_ERREICHBAR") {
     console.error(`\n503 ${data.code}: Langdock nicht erreichbar. LANGDOCK_API_KEY und Server-Log prüfen.`);
     process.exit(2);
   }

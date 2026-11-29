@@ -1,14 +1,47 @@
-import catalogFile from "../../../data/json/foerderprogramme.json";
 import type { CatalogEntry } from "@/lib/chat/contract";
+import { fundingDbPath, openFundingDb, readProgrammes } from "./funding-db.mjs";
 import { scraperInfo } from "./scraper-db";
 
-export type Programme = (typeof catalogFile.programme)[number];
+type Source =
+  | { typ: "excel"; datei: string; blatt: string; zeile: number }
+  | { typ: "dokument"; datei: string }
+  | { typ: "web"; titel: string; stand: string; url: string };
 
-const programmes: Programme[] = catalogFile.programme;
-const byId = new Map(programmes.map((p) => [p.id, p]));
+export type Programme = {
+  id: string;
+  titel: string;
+  kurzname: string | null;
+  foerdergeber: string | null;
+  ebene: string | null;
+  foerdergebiet: string | null;
+  fachbereiche: string[];
+  kurzbeschreibung: string | null;
+  foerderung: {
+    projektbudget: string | null;
+    minEur: number | null;
+    maxEur: number | null;
+    art: string | null;
+    eigenanteil: { mindestProzent: number | null; erforderlich: boolean | null; beleg: string | null };
+  };
+  frist: CatalogEntry["frist"] & { beleg: string | null };
+  links: { programmwebsite: string | null; projektbeispiele: string | null };
+  kontakt: { name: string; email: string } | null;
+  anmerkungen: string | null;
+  unterlagen: { einreichung: string; antrag: string[]; bereithalten: string[]; nachBewilligung: string[] } | null;
+  quellen: Source[];
+};
 
-export function getProgramme(id: string): Programme | undefined {
-  return byId.get(id);
+export type Catalogue = ReadonlyMap<string, Programme>;
+
+/** Liest den Katalog einmal pro Anfrage, damit auch die Trefferprüfung denselben Stand nutzt. */
+export function loadCatalogue(): Catalogue {
+  const db = openFundingDb(fundingDbPath());
+  try {
+    const programmes: Programme[] = readProgrammes(db);
+    return new Map(programmes.map((programme) => [programme.id, programme]));
+  } finally {
+    db.close();
+  }
 }
 
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -38,8 +71,8 @@ export function seitenstand(programmeId: string) {
 }
 
 /** Alle Einträge für die Anzeige, wenn die KI nicht erreichbar ist. */
-export function catalogEntries(): CatalogEntry[] {
-  return programmes.map((p) => ({
+export function catalogEntries(catalogue: Catalogue): CatalogEntry[] {
+  return Array.from(catalogue.values(), (p) => ({
     id: p.id,
     titel: p.titel,
     foerdergeber: p.foerdergeber ?? null,
@@ -54,8 +87,8 @@ export function catalogEntries(): CatalogEntry[] {
 }
 
 /** Katalog ohne Kontakt- und Herkunftsangaben, als Kontext für die Suche. */
-export function catalogForSearch() {
-  return programmes.map((p) => {
+export function catalogForSearch(catalogue: Catalogue) {
+  return Array.from(catalogue.values(), (p) => {
     const page = scraperInfo(p.id)?.angaben;
     const entry: Partial<Programme> & {
       programmwebsite: string | null;

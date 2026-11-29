@@ -1,11 +1,9 @@
-// Liest die lokale Scraper-Datenbank (scripts/scrape-sources.mjs) zur Laufzeit.
-// Fehlt die Datei, etwa auf Vercel, liefern alle Funktionen leere Ergebnisse und die App nutzt nur den Katalog.
+// Liest den Stand der Programmseiten aus derselben Datenbank wie den Katalog.
 // Angaben aus Extraktionen fließen nur ein, wenn ein Mensch sie als geprüft markiert hat
 // (scripts/review-extraction.mjs) und alle Belege wörtlich im Seitentext stehen.
-import fs from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { Seitenstand } from "@/lib/chat/contract";
+import { fundingDbPath, openFundingDb } from "./funding-db.mjs";
 
 /** Angaben einer geprüften Extraktion, Format wie EXTRACT_SCHEMA im Scraper. */
 export type PageFacts = {
@@ -24,14 +22,11 @@ export type ScraperInfo = {
 const CACHE_MS = 60_000;
 let cache: { at: number; file: string; data: Map<string, ScraperInfo> } | null = null;
 
-const dbFile = () => path.resolve(process.cwd(), process.env.FOERDER_DB_FILE || "data/database.sqlite");
-
 function load(file: string): Map<string, ScraperInfo> {
   const result = new Map<string, ScraperInfo>();
-  if (!fs.existsSync(file)) return result;
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(file, { readOnly: true });
+    db = openFundingDb(file);
     const stand = db.prepare(`
       SELECT q.programm_id AS id,
              MAX(CASE WHEN a.ergebnis IN ('neu', 'geaendert', 'unveraendert') THEN a.zeitpunkt END) AS geprueft,
@@ -48,11 +43,11 @@ function load(file: string): Map<string, ScraperInfo> {
       SELECT e.programm_id AS id, e.daten, q.url, a.zeitpunkt
       FROM extraktionen e JOIN abrufe a ON a.id = e.abruf_id JOIN quellen q ON q.id = a.quelle_id
       WHERE e.status IN ('geprueft', 'uebernommen') AND e.belege_geprueft = 1 AND q.aktiv = 1
-        AND e.id = (SELECT MAX(x.id) FROM extraktionen x
-                    WHERE x.programm_id = e.programm_id AND x.status IN ('geprueft', 'uebernommen') AND x.belege_geprueft = 1)`).all() as { id: string; daten: string; url: string; zeitpunkt: string }[];
+        AND q.programm_id = e.programm_id
+      ORDER BY e.id DESC`).all() as { id: string; daten: string; url: string; zeitpunkt: string }[];
     for (const row of reviewed) {
       const info = result.get(row.id);
-      if (!info) continue;
+      if (!info || info.angaben) continue;
       try {
         info.angaben = { ...(JSON.parse(row.daten) as PageFacts), url: row.url, abgerufenAm: row.zeitpunkt };
       } catch {
@@ -60,7 +55,7 @@ function load(file: string): Map<string, ScraperInfo> {
       }
     }
   } catch (error) {
-    console.warn(`Scraper-Datenbank ${file} nicht lesbar, nutze nur den Katalog:`, error);
+    console.warn(`Stand der Programmseiten in ${file} nicht lesbar:`, error);
     return new Map();
   } finally {
     db?.close();
@@ -70,7 +65,7 @@ function load(file: string): Map<string, ScraperInfo> {
 
 /** Stand aller Programmseiten, höchstens eine Minute alt. */
 export function scraperData(): Map<string, ScraperInfo> {
-  const file = dbFile();
+  const file = fundingDbPath();
   if (!cache || cache.file !== file || Date.now() - cache.at > CACHE_MS) {
     cache = { at: Date.now(), file, data: load(file) };
   }

@@ -8,16 +8,16 @@
 // Vorher die Zitate mit `npm run scrape -- --report --details` gegen die Programmseite prüfen.
 import path from 'node:path';
 import fs from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { localFundingDbPath, openFundingDb } from '../src/lib/server/funding-db.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const DB_FILE = path.resolve(ROOT, process.env.FOERDER_DB_FILE || 'data/database.sqlite');
+const DB_FILE = localFundingDbPath(ROOT);
 if (!fs.existsSync(DB_FILE)) {
-  console.error(`Keine Datenbank unter ${DB_FILE}. Zuerst npm run scrape -- --extract ausführen.`);
+  console.error(`Keine Datenbank unter ${DB_FILE}. Zuerst npm run import:catalog ausführen.`);
   process.exit(1);
 }
-const db = new DatabaseSync(DB_FILE);
 const [id, status] = process.argv.slice(2);
+const db = openFundingDb(DB_FILE, !id);
 
 if (!id) {
   const rows = db.prepare(`SELECT id, programm_id, zeitpunkt, belege_geprueft FROM extraktionen WHERE status = 'neu' ORDER BY programm_id, id`).all();

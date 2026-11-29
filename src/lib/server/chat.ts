@@ -7,7 +7,7 @@ import {
   type Match,
   type Profile,
 } from "@/lib/chat/contract";
-import { availability, catalogForSearch, getProgramme, seitenstand, today, type Programme } from "./catalog";
+import { availability, catalogForSearch, seitenstand, today, type Catalogue, type Programme } from "./catalog";
 import { CHECKLIST_TASK, checklistOutputSchema, renderChecklist } from "./checklist";
 import { generateStructured } from "./langdock";
 
@@ -101,11 +101,11 @@ function regionMatches(programme: Programme, profile: Profile) {
   return !regional || !profile.bundesland || profile.bundesland === gebiet;
 }
 
-function toMatches(treffer: z.infer<typeof messageOutputSchema>["treffer"], profile: Profile): Match[] {
+function toMatches(treffer: z.infer<typeof messageOutputSchema>["treffer"], profile: Profile, catalogue: Catalogue): Match[] {
   const seen = new Set<string>();
   const matches: Match[] = [];
   for (const t of treffer) {
-    const programme = getProgramme(t.programmeId);
+    const programme = catalogue.get(t.programmeId);
     if (!programme || seen.has(programme.id) || !availability(programme).verfuegbar || !regionMatches(programme, profile)) continue;
     seen.add(programme.id);
     matches.push({
@@ -127,8 +127,9 @@ export async function handleMessage(input: {
   history: HistoryEntry[];
   profile: Profile;
   selectedProgrammeId: string | null;
-}): Promise<ChatResponse> {
-  const selected = input.selectedProgrammeId ? getProgramme(input.selectedProgrammeId) : undefined;
+}, catalogue: Catalogue): Promise<ChatResponse> {
+  const selected = input.selectedProgrammeId ? catalogue.get(input.selectedProgrammeId) : undefined;
+  const searchCatalogue = JSON.stringify(catalogForSearch(catalogue));
   const messages = [...historyInput(input.history), { role: "user" as const, content: input.message }];
   const ask = (profile: Profile, extra = "") =>
     generateStructured({
@@ -140,7 +141,7 @@ export async function handleMessage(input: {
         selected ? selectedRules(selected) : "",
         `\nBisheriges Projektprofil:\n${JSON.stringify(profile)}`,
         extra,
-        `\nKatalog:\n${JSON.stringify(catalogForSearch())}`,
+        `\nKatalog:\n${searchCatalogue}`,
       ].join("\n"),
       input: messages,
     });
@@ -164,7 +165,7 @@ export async function handleMessage(input: {
   return {
     reply: output.reply,
     profile: output.profile,
-    ...(output.neueSuche ? { matches: toMatches(output.treffer, output.profile) } : {}),
+    ...(output.neueSuche ? { matches: toMatches(output.treffer, output.profile, catalogue) } : {}),
   };
 }
 
@@ -174,8 +175,8 @@ export async function handleSelectProgramme(input: {
   programmeId: string;
   history: HistoryEntry[];
   profile: Profile;
-}): Promise<ChatResponse> {
-  const programme = getProgramme(input.programmeId);
+}, catalogue: Catalogue): Promise<ChatResponse> {
+  const programme = catalogue.get(input.programmeId);
   if (!programme) throw new UnknownProgrammeError(input.programmeId);
 
   const instructions = [

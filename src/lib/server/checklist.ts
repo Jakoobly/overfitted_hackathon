@@ -142,9 +142,10 @@ export function renderChecklist(programme: Programme, profile: Profile, output: 
   );
   parts.push(`Frist: ${fristText(programme)}\nNächster Schritt: ${output.naechsterSchritt}`);
 
-  const sources = (programme.quellen as { typ: string; titel?: string; stand?: string }[])
-    .filter((q) => q.typ === "web" && q.titel && q.stand && !q.stand.startsWith("abgerufen"))
-    .map((q) => `${q.titel!.split(",")[0]} (Stand ${q.stand})`);
+  const sources = programme.quellen
+    .filter((q) => q.typ === "web")
+    .filter((q) => q.titel && q.stand && !q.stand.startsWith("abgerufen"))
+    .map((q) => `${q.titel.split(",")[0]} (Stand ${q.stand})`);
   parts.push(
     [
       programme.links.programmwebsite ? `Programmseite: ${programme.links.programmwebsite}` : null,

@@ -49,7 +49,7 @@ export const matchStatusLabel: Record<MatchStatus, string> = {
   aehnlich: "Ähnlich",
 };
 
-/** Stand der Programmseite laut Scraper-Datenbank (ISO-Zeitpunkte). */
+/** Stand der Programmseite laut SQLite-Datenbank (ISO-Zeitpunkte). */
 export type Seitenstand = {
   /** Letzter erfolgreicher Abruf. */
   geprueftAm: string;
@@ -66,7 +66,7 @@ export type Match = {
   /** Planbare Änderung bei Status „aehnlich“, sonst null. */
   anpassung: string | null;
   url: string | null;
-  /** null, wenn keine Scraper-Datenbank vorliegt oder die Seite nie abgerufen wurde. */
+  /** null, wenn kein erfolgreicher Abruf vorliegt. */
   seitenstand: Seitenstand | null;
 };
 

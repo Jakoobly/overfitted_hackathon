@@ -14,7 +14,7 @@ venv/
 __pycache__/
 *.py[cod]
 
-# SQLite helper files of the scraper database (the database itself is committed)
+# SQLite helper files of the catalogue database (the database itself is committed)
 data/database.sqlite-wal
 data/database.sqlite-shm
 data/database.sqlite-journal

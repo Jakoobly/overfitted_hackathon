@@ -1,16 +1,19 @@
 // Prüft POST /api/chat gegen einen simulierten Langdock-Server. Läuft ohne echten Schlüssel.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { openFundingDb, readProgrammes } from "../src/lib/server/funding-db.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const catalog = JSON.parse(readFileSync(new URL("../data/json/foerderprogramme.json", import.meta.url), "utf8")).programme;
+const COMMITTED_DB = join(ROOT, "data/database.sqlite");
+const db = openFundingDb(COMMITTED_DB);
+const catalog = readProgrammes(db);
+db.close();
 const ESF = "esf-fachkursfoerderung-baden-wuerttemberg";
 const IDEE = "idee-bw";
 
@@ -82,16 +85,11 @@ const FIXTURE_DIR = mkdtempSync(join(tmpdir(), "foerderfinder-db-"));
 const FIXTURE_DB = join(FIXTURE_DIR, "database.sqlite");
 const CLOSED_BY_PAGE = "creative-europe";
 
-/** Kleine Datenbank im Schema von scripts/scrape-sources.mjs. */
+/** Echter Katalog mit kontrollierten Abrufen und Extraktionen. */
 function writeFixtureDb() {
-  const db = new DatabaseSync(FIXTURE_DB);
-  db.exec(`
-    CREATE TABLE quellen (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, programm_id TEXT NOT NULL, typ TEXT NOT NULL, aktiv INTEGER NOT NULL DEFAULT 1);
-    CREATE TABLE abrufe (id INTEGER PRIMARY KEY, quelle_id INTEGER NOT NULL, zeitpunkt TEXT NOT NULL, ergebnis TEXT NOT NULL,
-      http_status INTEGER, content_type TEXT, etag TEXT, last_modified TEXT, text_hash TEXT, text TEXT, hinweis TEXT);
-    CREATE TABLE extraktionen (id INTEGER PRIMARY KEY, abruf_id INTEGER NOT NULL, programm_id TEXT NOT NULL, zeitpunkt TEXT NOT NULL,
-      modell TEXT NOT NULL, daten TEXT NOT NULL, belege_geprueft INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'neu');
-  `);
+  copyFileSync(COMMITTED_DB, FIXTURE_DB);
+  const db = openFundingDb(FIXTURE_DB, false);
+  db.exec("DELETE FROM extraktionen; DELETE FROM abrufe; DELETE FROM quellen;");
   const source = db.prepare("INSERT INTO quellen (url, programm_id, typ) VALUES (?, ?, 'programmseite')");
   const fetch = db.prepare("INSERT INTO abrufe (quelle_id, zeitpunkt, ergebnis) VALUES (?, ?, ?)");
   const extraction = db.prepare("INSERT INTO extraktionen (abruf_id, programm_id, zeitpunkt, modell, daten, belege_geprueft, status) VALUES (?, ?, ?, 'test', ?, ?, ?)");
@@ -636,24 +634,49 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
 
 describe("POST /api/chat without an API key", { timeout: 180_000 }, () => {
   const langdock = fakeLangdock();
+  const dir = mkdtempSync(join(tmpdir(), "foerderfinder-no-key-"));
+  const file = join(dir, "database.sqlite");
   let app;
 
   before(async () => {
     const port = await langdock.listen();
+    copyFileSync(COMMITTED_DB, file);
     // Leerer Schlüssel überschreibt einen Wert aus .env.local
-    // Ohne Datenbankdatei (wie auf Vercel) gilt nur der Katalog.
-    app = await startApp({ LANGDOCK_API_KEY: "", LANGDOCK_BASE_URL: `http://127.0.0.1:${port}`, FOERDER_DB_FILE: "data/gibt-es-nicht.sqlite" });
+    app = await startApp({ LANGDOCK_API_KEY: "", LANGDOCK_BASE_URL: `http://127.0.0.1:${port}`, FOERDER_DB_FILE: file });
   });
   after(async () => {
     await app?.stop();
     await langdock.close();
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test("returns 503 with the catalogue and never calls Langdock", async () => {
     langdock.respond(modelJson({ reply: "darf nicht kommen" }));
     const res = await chat(app.base, { action: "message", message: "Hallo" });
     assertUnavailable(res);
-    assert.ok(res.data.catalog.every((e) => e.seitenstand === null), "no page status without database");
+    assert.equal(langdock.requests.length, 0);
+  });
+
+  test("catalogue updates reach the fallback and application interview without restarting Next", async () => {
+    const db = openFundingDb(file, false);
+    const title = "ESF-Fachkursförderung (Teständerung)";
+    db.prepare("UPDATE programme SET daten = json_set(daten, '$.titel', ?) WHERE id = ?").run(title, ESF);
+    db.close();
+
+    const res = await chat(app.base, { action: "message", message: "Hallo" });
+    assertUnavailable(res);
+    assert.equal(res.data.catalog.find((entry) => entry.id === ESF).titel, title);
+    const interview = await chat(app.base, { action: "startApplication", programmeId: ESF, profile });
+    assert.equal(interview.status, 200);
+    assert.ok(interview.data.reply.includes(title));
+  });
+
+  test("returns a catalogue error if the database is missing", async () => {
+    rmSync(file);
+    const res = await chat(app.base, { action: "message", message: "Hallo" });
+    assert.equal(res.status, 503);
+    assert.match(res.data.error, /Förderkatalog ist gerade nicht verfügbar/);
+    assert.equal(res.data.catalog, undefined);
     assert.equal(langdock.requests.length, 0);
   });
 });
