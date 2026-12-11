@@ -1,0 +1,9 @@
+[Unit]
+Description=Fetch VHS funding programme pages on Sunday nights
+
+[Timer]
+OnCalendar=Sun *-*-* 23:15:00 Europe/Berlin
+Persistent=true
+
+[Install]
+WantedBy=timers.target

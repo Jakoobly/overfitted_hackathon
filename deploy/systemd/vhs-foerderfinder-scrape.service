@@ -1,0 +1,16 @@
+[Unit]
+Description=Fetch VHS funding programme pages
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=vhs-foerderfinder
+WorkingDirectory=/opt/vhs-foerderfinder
+Environment=FOERDER_DB_FILE=/var/lib/vhs-foerderfinder/database.sqlite
+EnvironmentFile=-/etc/vhs-foerderfinder/scraper.env
+StateDirectory=vhs-foerderfinder
+ExecStart=/usr/bin/env node scripts/scrape-sources.mjs
+TimeoutStartSec=45min
+NoNewPrivileges=true
+ProtectSystem=strict

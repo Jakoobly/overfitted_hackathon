@@ -30,6 +30,11 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run typecheck
+      - name: Validate weekly scraper units
+        if: matrix.node == '24'
+        run: |
+          systemd-analyze verify deploy/systemd/vhs-foerderfinder-scrape.{service,timer}
+          systemd-analyze calendar "$(sed -n 's/^OnCalendar=//p' deploy/systemd/vhs-foerderfinder-scrape.timer)"
       - run: npm run build
       - name: Test production build
         run: npm test

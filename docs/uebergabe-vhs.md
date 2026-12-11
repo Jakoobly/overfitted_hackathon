@@ -55,6 +55,17 @@ Stand der Datenbank im Repository (19. November 2026, letzter Lauf gegen 15:14 U
 
 `next.config.ts` nimmt die Standarddatei `data/database.sqlite` in den Dateitrace für `/api/chat` auf. Bei einem abweichenden `FOERDER_DB_FILE` muss das Hosting die Datei unter diesem Pfad bereitstellen. Bei einem unveränderlichen Deployment, etwa auf Vercel, eine aktualisierte Datenbank committen und neu bereitstellen. Bei einem eingebundenen, beschreibbaren Datenträger kann `npm run import:catalog` dieselbe Datei direkt pflegen. Der Betrieb auf dem VHS-Hosting steht zur Prüfung aus.
 
+### Wöchentlicher Abruf in der Nacht von Sonntag auf Montag
+
+Für einen Linux-Host mit systemd liegt der Timer in [`deploy/systemd`](../deploy/systemd/). Er startet den Abruf sonntags um 23:15 Uhr in der Zeitzone `Europe/Berlin`. Einen während einer Abschaltung verpassten Termin holt systemd beim nächsten Start des Timers nach. Der Dienst speichert Seitenstände in SQLite. Die Langdock-Extraktion und die fachliche Freigabe erfolgen bei Bedarf über die oben beschriebenen Schritte.
+
+1. VHS-IT stellt den App-Ordner unter `/opt/vhs-foerderfinder`, Node.js 22.13+ (22.x) oder 24.x im Systempfad und den Dienstbenutzer `vhs-foerderfinder` bereit. Beim Erstsetup die mitgelieferte `data/database.sqlite` nach `/var/lib/vhs-foerderfinder/database.sqlite` kopieren. Der Dienstbenutzer braucht Schreibrechte auf Datei und Verzeichnis. Die laufende App erhält `FOERDER_DB_FILE=/var/lib/vhs-foerderfinder/database.sqlite` und Leserechte. Die Betriebsdatenbank bei späteren Deployments weiterverwenden.
+2. Beide Units nach `/etc/systemd/system/` kopieren. In `/etc/vhs-foerderfinder/scraper.env` kann die VHS eine Funktionsadresse als `SCRAPER_CONTACT` hinterlegen. Abweichende Installationspfade in den Units und `FOERDER_DB_FILE` für App und Scraper gemeinsam anpassen.
+3. Nach `sudo systemctl daemon-reload` den Dienst einmal mit `sudo systemctl start vhs-foerderfinder-scrape.service` ausführen. Im Journal mit `sudo journalctl -u vhs-foerderfinder-scrape.service -n 100 --no-pager` auch die Ergebnisse der einzelnen Quellen prüfen. Danach in der App kontrollieren, dass die abgerufenen Programme einen neuen Prüfstand anzeigen.
+4. Nach erfolgreicher Probe `sudo systemctl enable --now vhs-foerderfinder-scrape.timer` ausführen und den nächsten Termin mit `systemctl list-timers vhs-foerderfinder-scrape.timer` kontrollieren.
+
+Am 11. Dezember 2026 mit einer lokalen HTTP-Testseite und einer temporären SQLite-Datei geprüft. Der Abruf wurde in der konfigurierten Datenbank gespeichert. GitHub Actions prüft die systemd-Konfiguration. Aktivierung und erster Lauf auf dem VHS-Host stehen aus. Bei einem unveränderlichen Hosting wie Vercel muss die VHS zuerst festlegen, wie der Wochenlauf seine SQLite-Datei dauerhaft speichert und wie die App den aktualisierten Stand erhält.
+
 ## Förderkatalog aus Excel aktualisieren
 
 Quelle ist `raw/AG Fördermittelguide_Basisbericht.xlsx`, erstes Tabellenblatt (derzeit `Sheet1`, 21 Datenzeilen), plus je Programm ein Word-Dokument in `raw/` (24 Dokumente). Die Dokumente sind die neueren Fassungen und haben Vorrang, Excel füllt Lücken.
