@@ -1,15 +1,19 @@
 // Prüft POST /api/chat gegen einen simulierten Langdock-Server. Läuft ohne echten Schlüssel.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { openFundingDb, readProgrammes } from "../src/lib/server/funding-db.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const nextMode = process.env.TEST_NEXT_MODE === "start" ? "start" : "dev";
+const fixtureDate = "2026-12-11";
+const fixtureYear = Number(fixtureDate.slice(0, 4));
 const COMMITTED_DB = join(ROOT, "data/database.sqlite");
 const db = openFundingDb(COMMITTED_DB);
 const catalog = readProgrammes(db);
@@ -116,33 +120,49 @@ function writeFixtureDb() {
 // ---------- Next-Server ----------
 
 async function startApp(env) {
-  const port = 3400 + Math.floor(Math.random() * 500);
-  const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(port)], {
+  const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", nextMode, "-H", "127.0.0.1", "-p", "0"], {
     cwd: ROOT,
-    env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1", ...env },
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: "1",
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=./tests/support/fixed-clock.mjs"].filter(Boolean).join(" "),
+      TEST_FIXTURE_DATE: fixtureDate,
+      ...env,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
+  let spawnError;
+  child.once("error", (error) => { spawnError = error; });
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 120; i++) {
-    if (child.exitCode !== null) throw new Error(`next dev beendet:\n${log}`);
-    try {
-      await fetch(`${base}/api/chat`, { method: "GET" });
-      break;
-    } catch {
-      await new Promise((r) => setTimeout(r, 500));
+  const stop = () => new Promise((done) => {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return done();
+    child.once("exit", done);
+    child.kill("SIGTERM");
+  });
+
+  const deadline = performance.now() + 60_000;
+  try {
+    while (performance.now() < deadline) {
+      if (spawnError) throw spawnError;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error("Server beendet");
+      const base = log.match(/Local:\s+(http:\/\/127\.0\.0\.1:[1-9]\d*)/)?.[1];
+      if (base) {
+        const remaining = Math.ceil(deadline - performance.now());
+        const response = await fetch(`${base}/api/chat`, {
+          signal: AbortSignal.timeout(Math.max(1, remaining)),
+        }).catch(() => null);
+        await response?.body?.cancel();
+        if (response?.status === 405) return { base, stop };
+      }
+      await delay(250);
     }
+    throw new Error("API nach 60 Sekunden nicht erreichbar");
+  } catch (error) {
+    await stop();
+    throw new Error(`next ${nextMode}: ${error.message}\n${log}`, { cause: error });
   }
-  return {
-    base,
-    stop: () => new Promise((resolve) => {
-      if (child.exitCode !== null) return resolve();
-      child.once("exit", resolve);
-      child.kill("SIGTERM");
-    }),
-  };
 }
 
 let ipCounter = 0;
@@ -168,6 +188,14 @@ function assertUnavailable(res, expectedProfile) {
 }
 
 // ---------- Tests ----------
+
+if (nextMode === "start") {
+  test("the production chat route includes the SQLite catalogue in its file trace", () => {
+    const trace = join(ROOT, ".next/server/app/api/chat/route.js.nft.json");
+    const { files } = JSON.parse(readFileSync(trace, "utf8"));
+    assert.ok(files.some((file) => resolve(dirname(trace), file) === COMMITTED_DB), "SQLite catalogue is missing from the deployment trace");
+  });
+}
 
 describe("POST /api/chat", { timeout: 180_000 }, () => {
   const langdock = fakeLangdock();
@@ -308,7 +336,7 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
   });
 
   test("a start in the current month or later is accepted", async () => {
-    const nextYear = `${new Date().getUTCFullYear() + 1}-03`;
+    const nextYear = `${fixtureYear + 1}-03`;
     langdock.respond(modelJson({ reply: "Gut.", profile: { ...profile, start: nextYear }, neueSuche: true, treffer: [] }));
     const res = await chat(app.base, { action: "message", message: "Start nächsten März.", profile });
     assert.equal(res.data.reply, "Gut.");
@@ -316,7 +344,7 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
   });
 
   test("programmes without an open call are never returned as matches", async () => {
-    const closed = catalog.filter((p) => p.frist.status === "kein_aufruf" || (p.frist.status === "datum" && p.frist.datum < new Date().toISOString().slice(0, 10)));
+    const closed = catalog.filter((p) => p.frist.status === "kein_aufruf" || (p.frist.status === "datum" && p.frist.datum < fixtureDate));
     assert.ok(closed.length > 0, "catalogue has closed programmes");
     langdock.respond(modelJson({
       reply: "Treffer.",
@@ -504,7 +532,7 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
     });
 
     test("generic programmes use profile suggestions that can be accepted with yes", async () => {
-      const nextYear = `${new Date().getUTCFullYear() + 1}-03`;
+      const nextYear = `${fixtureYear + 1}-03`;
       const withStart = { ...profile, start: nextYear };
       let res = await start(IDEE, withStart);
       assert.equal(res.data.application.gesamt, 10);
@@ -515,7 +543,7 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
       res = await answer(state, "ja", withStart);
       assert.equal(res.data.application.antworten.projektbeginn, nextYear);
       assert.match(res.data.reply, /Frage 7\/10/);
-      res = await answer(res.data.application, "Februar " + (new Date().getUTCFullYear() + 1), withStart);
+      res = await answer(res.data.application, `Februar ${fixtureYear + 1}`, withStart);
       assert.match(res.data.reply, /nicht vor dem Projektbeginn/);
     });
 
@@ -648,6 +676,15 @@ describe("POST /api/chat without an API key", { timeout: 180_000 }, () => {
     await app?.stop();
     await langdock.close();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("the homepage serves the chat controls without an API key", async () => {
+    const response = await fetch(app.base, { signal: AbortSignal.timeout(15_000) });
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, /<h1[^>]*>Förderfinder<\/h1>/);
+    assert.match(html, /<textarea\b/);
+    assert.match(html, /<button[^>]*type="submit"[^>]*>Senden<\/button>/);
   });
 
   test("returns 503 with the catalogue and never calls Langdock", async () => {

@@ -51,7 +51,9 @@ For chat and funding results, copy `.env.example` to `.env.local`. All configura
 
 Run `npm run lint` and `npm run typecheck` before committing. Use `npm run build` to check the production build and `npm start` to serve it locally.
 
-Run `npm test` without a Langdock key. It tests the chat route against a simulated Langdock (matching, checklist, application interview, abuse limits, KI outage fallback, scraper database), checks that the catalogue matches the import, and runs the flows of the static mockups. Stop `npm run dev` first, because the tests start their own dev server. GitHub Actions runs the tests and the Next.js build on pushes and pull requests to `main`. `npm run smoke:chat` replays the demo live against a running app with the real key and uses tokens.
+Run `npm test` without a Langdock key. It tests the homepage and chat route, simulates Langdock, checks that the catalogue matches the import, and exercises the static mockups. Stop `npm run dev` first because the tests start their own server.
+
+On pushes and pull requests to `main`, GitHub Actions runs lint, type checking, the Next.js production build and the tests on Node.js 22 and 24. To reproduce the production tests locally, run `npm run build` and set `TEST_NEXT_MODE=start` for `npm test`. This also checks that the chat route's deployment file trace includes the SQLite catalogue. `npm run smoke:chat` replays the demo live against a running app with the real key and uses tokens.
 
 The database is included in the repository and in the production file trace for `/api/chat`. Set `FOERDER_DB_FILE` to use another database file for the app and maintenance scripts.
 

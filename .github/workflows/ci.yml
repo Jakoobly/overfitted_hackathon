@@ -13,14 +13,25 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npm test
+      - run: npm run lint
+      - run: npm run typecheck
       - run: npm run build
+      - name: Test production build
+        run: npm test
+        env:
+          TEST_NEXT_MODE: start
