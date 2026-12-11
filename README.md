@@ -55,6 +55,8 @@ Run `npm test` without a Langdock key. It tests the homepage and chat route, sim
 
 On pushes and pull requests to `main`, GitHub Actions runs lint, type checking, the Next.js production build and the tests on Node.js 22 and 24. To reproduce the production tests locally, run `npm run build` and set `TEST_NEXT_MODE=start` for `npm test`. This also checks that the chat route's deployment file trace includes the SQLite catalogue. `npm run smoke:chat` replays the demo live against a running app with the real key and uses tokens.
 
+The Node.js 24 CI job also runs the chat flow and outage fallback in headless Chromium against the production app with simulated Langdock responses. To run those tests locally, install the browser with `npx playwright install --only-shell chromium` and set `TEST_BROWSER=1` for the same production test command.
+
 The database is included in the repository and in the production file trace for `/api/chat`. Set `FOERDER_DB_FILE` to use another database file for the app and maintenance scripts.
 
 Further scripts: `npm run import:catalog` (Excel and Word to SQLite catalogue), `npm run scrape` (programme pages into the SQLite database, `--extract` with Langdock, `--report` for the current state) and `npm run review` (approve or discard extracted facts). Details in the [VHS handoff](docs/uebergabe-vhs.md).

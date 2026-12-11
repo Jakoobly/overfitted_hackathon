@@ -658,6 +658,67 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
       assertUnavailable(await chat(app.base, { action: "selectProgramme", programmeId: ESF, profile }), profile);
     });
   });
+
+  if (process.env.TEST_BROWSER === "1") {
+    describe("funding workspace in Chromium", () => {
+      let browser;
+      const programmeName = catalog.find((p) => p.id === ESF).titel;
+
+      before(async () => {
+        const { chromium } = await import("playwright");
+        browser = await chromium.launch({ timeout: 15_000 });
+      });
+      after(async () => {
+        await browser?.close();
+      });
+
+      async function openWorkspace(t) {
+        const page = await browser.newPage();
+        t.after(() => page.close());
+        page.setDefaultTimeout(10_000);
+        await page.goto(app.base);
+        return page;
+      }
+
+      test("finds a programme, prepares the checklist and starts the interview", async (t) => {
+        langdock.respond(
+          modelJson({
+            reply: "Wann soll das Projekt starten?",
+            profile,
+            neueSuche: true,
+            treffer: [{ programmeId: ESF, status: "passend", begruendung: "Passt zum Vorhaben.", offenePunkte: [], anpassung: null }],
+          }),
+          checklist([]),
+        );
+        const page = await openWorkspace(t);
+        const chatLog = page.getByRole("log", { name: "Chatverlauf" });
+        const programme = page.getByRole("article").filter({
+          has: page.getByRole("heading", { name: programmeName, exact: true }),
+        });
+
+        await page.getByRole("textbox", { name: "Ihre Nachricht" }).fill(profile.vorhaben);
+        await page.getByRole("button", { name: "Senden", exact: true }).click();
+        await chatLog.getByText("Wann soll das Projekt starten?", { exact: true }).waitFor();
+        await programme.getByRole("button", { name: "Antrag vorbereiten" }).click();
+        await chatLog.getByText(/Antragsportal ELAN/).waitFor();
+        await page.getByRole("button", { name: "Antrag erfassen", exact: true }).click();
+        await chatLog.getByText(/Frage 1\/14: Wie lautet der Name des Antragstellers/).waitFor();
+        assert.equal(langdock.requests.length, 2);
+      });
+
+      test("shows the catalogue when the model service is unavailable", async (t) => {
+        langdock.respond({ status: 401 });
+        const page = await openWorkspace(t);
+        const programmes = page.getByRole("region", { name: "Förderprogramme" });
+
+        await page.getByRole("textbox", { name: "Ihre Nachricht" }).fill(profile.vorhaben);
+        await page.getByRole("button", { name: "Senden", exact: true }).click();
+        await programmes.getByRole("status").filter({ hasText: /Die KI-Bewertung ist gerade nicht verfügbar/ }).waitFor();
+        await programmes.getByRole("heading", { name: programmeName, exact: true }).waitFor();
+        assert.equal(await programmes.getByRole("article").count(), catalog.length);
+      });
+    });
+  }
 });
 
 describe("POST /api/chat without an API key", { timeout: 180_000 }, () => {
