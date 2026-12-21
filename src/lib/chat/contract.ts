@@ -142,6 +142,8 @@ export type CatalogEntry = {
   fachbereiche: string[];
   kurzbeschreibung: string | null;
   frist: { status: string; datum: string | null };
+  /** Grund, warum man sich nicht mehr bewerben kann, sonst null. */
+  geschlossen: string | null;
   url: string | null;
   seitenstand: Seitenstand | null;
 };

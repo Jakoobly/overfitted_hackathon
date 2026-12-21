@@ -14,6 +14,9 @@ import { clientIp, MAX_BODY_BYTES, originAllowed, rateLimit } from "@/lib/server
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+/** Zeit für alle KI-Aufrufe einer Anfrage. Muss unter maxDuration bleiben, damit der Katalog als Ersatz noch ankommt. */
+const AI_TIMEOUT_MS = Number(process.env.CHAT_AI_TIMEOUT_MS) || 50_000;
+
 const fail = (status: number, error: string) => NextResponse.json<ChatError>({ error }, { status });
 
 /** 503 Service Unavailable: KI gestört, Katalog trotzdem anzeigen. */
@@ -69,16 +72,17 @@ export async function POST(request: Request) {
     return fail(503, "Der Förderkatalog ist gerade nicht verfügbar. Bitte versuchen Sie es später erneut.");
   }
 
+  const signal = AbortSignal.timeout(AI_TIMEOUT_MS);
   try {
     if (req.action === "startApplication") return NextResponse.json<ChatResponse>(startApplication(req.programmeId, req.profile, catalogue));
-    if (req.action === "selectProgramme") return NextResponse.json<ChatResponse>(await handleSelectProgramme(req, catalogue));
+    if (req.action === "selectProgramme") return NextResponse.json<ChatResponse>(await handleSelectProgramme(req, catalogue, signal));
 
     const { application, ...message } = req;
-    if (!application) return NextResponse.json<ChatResponse>(await handleMessage(message, catalogue));
+    if (!application) return NextResponse.json<ChatResponse>(await handleMessage(message, catalogue, signal));
     if (!isQuestion(req.message)) return NextResponse.json<ChatResponse>(answerStep(application, req.message, req.profile, catalogue));
 
     // Zwischenfrage während der Erfassung: beantworten, dann die offene Frage wiederholen
-    const answer = await handleMessage({ ...message, selectedProgrammeId: application.programmeId }, catalogue);
+    const answer = await handleMessage({ ...message, selectedProgrammeId: application.programmeId }, catalogue, signal);
     return NextResponse.json<ChatResponse>({
       ...answer,
       reply: `${answer.reply}\n\nZurück zur Erfassung – ${currentQuestion(application, answer.profile)}`,

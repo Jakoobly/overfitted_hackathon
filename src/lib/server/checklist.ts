@@ -66,14 +66,27 @@ function profileValue(profile: Profile, field: ProfileField): unknown {
   return profile[field as Exclude<ProfileField, `partner.${string}`>];
 }
 
-/** true, wenn der angegebene Wert tatsächlich im Profil steht. */
+/** true, wenn die Angabe nur aus Einträgen der Profilliste besteht. */
+function onlyListed(claimed: string, items: string[]) {
+  const known = items.map(norm).filter(Boolean).sort((a, b) => b.length - a.length);
+  let rest = norm(claimed);
+  let found = false;
+  for (const item of known) {
+    const parts = rest.split(item);
+    if (parts.length > 1) found = true;
+    rest = parts.join(",");
+  }
+  return found && /^(?:[\s,;/&"'„“”[\]]|(?<!\p{L})und(?!\p{L}))*$/u.test(rest);
+}
+
+/** true, wenn der angegebene Wert tatsächlich und ohne Zusätze im Profil steht. */
 export function isBacked(profile: Profile, field: ProfileField, claimed: string): boolean {
   const actual = profileValue(profile, field);
   if (actual === null || actual === undefined || actual === "" || actual === false) return false;
-  if (actual === true) return true;
-  if (typeof actual === "number") return Number(claimed.replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3})/g, "").replace(",", ".")) === actual;
-  if (Array.isArray(actual)) return actual.some((item) => norm(claimed).includes(norm(String(item))));
-  return norm(claimed).includes(norm(String(actual)));
+  if (actual === true) return !/^(?:nein|false|null|unbekannt|)$/.test(norm(claimed));
+  if (typeof actual === "number") return !/\p{L}/u.test(norm(claimed).replace(/euro?|prozent/g, "")) && Number(claimed.replace(/[^\d,.-]/g, "").replace(/\.(?=\d{3})/g, "").replace(",", ".")) === actual;
+  if (Array.isArray(actual)) return onlyListed(claimed, actual.map(String));
+  return onlyListed(claimed, [String(actual)]);
 }
 
 function formatDate(iso: string) {

@@ -44,6 +44,8 @@ export function loadCatalogue(): Catalogue {
   }
 }
 
+const germanDate = (iso: string) => iso.split("-").reverse().join(".");
+
 export const today = () => new Date().toISOString().slice(0, 10);
 
 /**
@@ -54,14 +56,14 @@ export const today = () => new Date().toISOString().slice(0, 10);
 export function availability(programme: Programme, date = today()): { verfuegbar: boolean; grund: string | null } {
   if (programme.frist.status === "kein_aufruf") return { verfuegbar: false, grund: "derzeit kein Förderaufruf" };
   if (programme.frist.status === "datum" && programme.frist.datum && programme.frist.datum < date) {
-    return { verfuegbar: false, grund: `Antragsfrist am ${programme.frist.datum} abgelaufen` };
+    return { verfuegbar: false, grund: `Antragsfrist am ${germanDate(programme.frist.datum)} abgelaufen` };
   }
   const page = scraperInfo(programme.id)?.angaben;
   if (page?.frist.status === "kein_aufruf" || page?.aufruf.offen === false) {
     return { verfuegbar: false, grund: "laut Programmseite derzeit kein offener Aufruf" };
   }
   if (page?.frist.status === "datum" && page.frist.datum && page.frist.datum < date) {
-    return { verfuegbar: false, grund: `Antragsfrist laut Programmseite am ${page.frist.datum} abgelaufen` };
+    return { verfuegbar: false, grund: `Antragsfrist laut Programmseite am ${germanDate(page.frist.datum)} abgelaufen` };
   }
   return { verfuegbar: true, grund: null };
 }
@@ -81,6 +83,7 @@ export function catalogEntries(catalogue: Catalogue): CatalogEntry[] {
     fachbereiche: p.fachbereiche ?? [],
     kurzbeschreibung: p.kurzbeschreibung ?? null,
     frist: { status: p.frist.status, datum: p.frist.datum ?? null },
+    geschlossen: availability(p).grund,
     url: p.links.programmwebsite ?? null,
     seitenstand: seitenstand(p.id),
   }));

@@ -127,7 +127,7 @@ export async function handleMessage(input: {
   history: HistoryEntry[];
   profile: Profile;
   selectedProgrammeId: string | null;
-}, catalogue: Catalogue): Promise<ChatResponse> {
+}, catalogue: Catalogue, signal: AbortSignal): Promise<ChatResponse> {
   const selected = input.selectedProgrammeId ? catalogue.get(input.selectedProgrammeId) : undefined;
   const searchCatalogue = JSON.stringify(catalogForSearch(catalogue));
   const messages = [...historyInput(input.history), { role: "user" as const, content: input.message }];
@@ -144,6 +144,7 @@ export async function handleMessage(input: {
         `\nKatalog:\n${searchCatalogue}`,
       ].join("\n"),
       input: messages,
+      signal,
     });
 
   let output = await ask(input.profile);
@@ -175,7 +176,7 @@ export async function handleSelectProgramme(input: {
   programmeId: string;
   history: HistoryEntry[];
   profile: Profile;
-}, catalogue: Catalogue): Promise<ChatResponse> {
+}, catalogue: Catalogue, signal: AbortSignal): Promise<ChatResponse> {
   const programme = catalogue.get(input.programmeId);
   if (!programme) throw new UnknownProgrammeError(input.programmeId);
 
@@ -188,6 +189,7 @@ export async function handleSelectProgramme(input: {
 
   const output = await generateStructured({
     name: "antragscheckliste",
+    signal,
     schema: checklistOutputSchema,
     instructions,
     input: [

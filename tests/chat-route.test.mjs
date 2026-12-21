@@ -46,6 +46,7 @@ function fakeLangdock() {
     req.on("end", () => {
       requests.push({ url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
       const reply = next.length > 1 ? next.shift() : next[0];
+      if (reply?.hang) return; // Antwort bleibt aus, bis die App abbricht
       if (!reply || reply.drop) return req.socket.destroy();
       const body = reply.status === 200 ? responseBody(reply.text) : { error: { message: "fake error" } };
       res.writeHead(reply.status, { "content-type": "application/json" });
@@ -54,7 +55,7 @@ function fakeLangdock() {
   });
   return {
     requests,
-    /** Nächste Antwort(en): { status, text } oder { drop: true } für einen Verbindungsabbruch. */
+    /** Nächste Antwort(en): { status, text } { drop: true } für einen Verbindungsabbruch oder { hang: true } ohne Antwort. */
     respond(...replies) {
       next = replies;
       requests.length = 0;
@@ -209,6 +210,7 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
       LANGDOCK_BASE_URL: `http://127.0.0.1:${port}`,
       LANGDOCK_MODEL: "gpt-5.1",
       CHAT_ALLOWED_ORIGINS: "https://www.vhs-bw.de",
+      CHAT_AI_TIMEOUT_MS: "3000",
       FOERDER_DB_FILE: FIXTURE_DB,
     });
   });
@@ -429,6 +431,19 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
     assert.match(open, /und 2 weitere – fragen Sie nach Details/);
   });
 
+  test("a claimed value with additions the profile does not contain is not met", async () => {
+    langdock.respond(checklist([
+      { voraussetzung: "Angebot für Erwachsene", profilfeld: "zielgruppen", profilwert: "Erwachsene" },
+      { voraussetzung: "Angebot für Jugendliche", profilfeld: "zielgruppen", profilwert: "erwachsene, jugendliche" },
+      { voraussetzung: "Zertifizierter Träger", profilfeld: "bundesland", profilwert: "Baden-Württemberg, AZAV-zertifiziert" },
+    ]));
+    const { data } = await chat(app.base, { action: "selectProgramme", programmeId: IDEE, profile });
+    const [met, open] = data.reply.split("Noch zu klären:");
+    assert.match(met, /Angebot für Erwachsene/);
+    assert.doesNotMatch(met, /Jugendliche|Zertifizierter/i);
+    assert.match(open, /Angebot für Jugendliche[\s\S]*Zertifizierter Träger/);
+  });
+
   test("a requirement backed by several profile fields is listed once", async () => {
     langdock.respond(checklist([
       { voraussetzung: "Medienkompetenz in Baden-Württemberg.", profilfeld: "bundesland", profilwert: "Baden-Württemberg" },
@@ -547,6 +562,28 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
       assert.match(res.data.reply, /nicht vor dem Projektbeginn/);
     });
 
+    test("numbers are read with their unit and ambiguous input is asked again", async () => {
+      const cases = [
+        [IDEE, 7, "teilnehmende", [["60 Kinder", 60], ["48 Kursteilnehmende", 48], ["ca. 1.200 Personen", 1200], ["10-12", undefined], ["-5", undefined]]],
+        [ESF, 8, "anzahlKurse", [["4 Kurse", 4], ["1,5", undefined]]],
+        [IDEE, 8, "gesamtkosten", [
+          ["ja", 15000], ["Ja, passt so.", 15000], ["ja, aber 20.000 Euro", 20000], ["20 000 €", 20000], ["15.000,- €", 15000],
+          ["12.50", 12.5], ["1.234,56 Euro", 1234.56], ["15k", 15000], ["15 Tsd. Euro", 15000], ["15 T€", 15000], ["15 TEUR", 15000],
+          ["2 Mio", 2_000_000], ["1,5 Millionen Euro", 1_500_000], ["-500", undefined], ["10 %", undefined], ["10.000 bis 20.000", undefined],
+        ]],
+        [IDEE, 5, "projektbeginn", [["ja, aber erst April 2027", "2027-04"], ["Sept. 2027", "2027-09"]]],
+        [ESF, 2, "rechtsform", [["privat, nicht öffentlich", "privates Recht"], ["öffentlich", "öffentliches Recht"], ["nicht öffentlich", undefined], ["öffentlich oder privat", undefined]]],
+      ];
+      for (const [programmeId, schritt, field, inputs] of cases) {
+        for (const [message, expected] of inputs) {
+          const state = { programmeId, schritt, gesamt: 14, antworten: {} };
+          const { data } = await answer(state, message, { ...profile, start: "2027-03" });
+          // Nach der letzten Frage gäbe es keinen Stand mehr, die Fälle liegen deshalb alle davor
+          assert.equal(data.application.antworten[field], expected, `${message} -> ${data.reply}`);
+        }
+      }
+    });
+
     test("a question during the interview is answered by the model and the open question repeated", async () => {
       langdock.respond(modelJson({ reply: "Eine UE dauert mindestens 45 Minuten.", profile, neueSuche: false, treffer: [] }));
       const state = { programmeId: ESF, schritt: 9, gesamt: 14, antworten: {} };
@@ -653,6 +690,19 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
       });
     }
 
+    test("Langdock never answers: the time budget covers retries", async () => {
+      langdock.respond({ hang: true });
+      const started = performance.now();
+      const res = await chat(app.base, { action: "message", message: "Hallo", profile });
+      assertUnavailable(res, profile);
+      assert.ok(performance.now() - started < 10_000);
+      assert.equal(langdock.requests.length, 1);
+      const closed = (id) => res.data.catalog.find((entry) => entry.id === id).geschlossen;
+      assert.equal(closed("gemeinsam-engagiert-in-bw-v"), "Antragsfrist am 01.10.2026 abgelaufen");
+      assert.equal(closed(CLOSED_BY_PAGE), "laut Programmseite derzeit kein offener Aufruf");
+      assert.equal(closed(ESF), null);
+    });
+
     test("also for selectProgramme", async () => {
       langdock.respond({ status: 500 });
       assertUnavailable(await chat(app.base, { action: "selectProgramme", programmeId: ESF, profile }), profile);
@@ -716,6 +766,7 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
         await programmes.getByRole("status").filter({ hasText: /Die KI-Bewertung ist gerade nicht verfügbar/ }).waitFor();
         await programmes.getByRole("heading", { name: programmeName, exact: true }).waitFor();
         assert.equal(await programmes.getByRole("article").count(), catalog.length);
+        await programmes.getByText("Nicht verfügbar: Antragsfrist am 01.10.2026 abgelaufen").waitFor();
       });
     });
   }

@@ -31,6 +31,8 @@ export async function generateStructured<T extends z.ZodType>(options: {
   schema: T;
   instructions: string;
   input: InputMessage[];
+  /** Bricht auch Wiederholungen ab, wenn das Zeitbudget der Anfrage verbraucht ist. */
+  signal: AbortSignal;
 }): Promise<z.infer<T>> {
   const jsonSchema = z.toJSONSchema(options.schema) as Record<string, unknown>;
   delete jsonSchema.$schema;
@@ -40,6 +42,6 @@ export async function generateStructured<T extends z.ZodType>(options: {
     instructions: options.instructions,
     input: options.input,
     text: { format: { type: "json_schema", name: options.name, strict: true, schema: jsonSchema } },
-  });
+  }, { signal: options.signal });
   return options.schema.parse(JSON.parse(response.output_text));
 }

@@ -98,7 +98,7 @@ Nach „Antrag vorbereiten“ startet der Button „Antrag erfassen“ über dem
 Antwort: `reply` mit Frage 1 und `application` = `{ "programmeId": "…", "schritt": 0, "gesamt": 14, "antworten": {} }`. Diesen Stand schickt der Browser bei jeder folgenden `message` als `application` mit und ersetzt ihn durch den zurückgegebenen Wert.
 
 - Passt das Format nicht, bleibt `schritt` gleich und `reply` nennt Fehler, Beispiel und die Frage erneut.
-- „überspringen“, „zurück“ und „abbrechen“ steuern den Ablauf. Bei Vorschlägen aus den Eckdaten übernimmt „ja“ den Wert.
+- „überspringen“, „zurück“ und „abbrechen“ steuern den Ablauf. Bei Vorschlägen aus den Eckdaten übernimmt „ja“ den Wert. „ja, aber 20.000 Euro“ zählt als neue Angabe. Mehrere Zahlen, negative Beträge und Prozentwerte fragt der Server erneut ab.
 - Endet die Nachricht mit „?“, beantwortet das Modell die Zwischenfrage und wiederholt die offene Frage. `application` fehlt dann in der Antwort, der Stand bleibt also unverändert.
 - Nach der letzten Frage oder bei „abbrechen“ ist `application: null`, und `reply` enthält die Zusammenfassung.
 
@@ -119,7 +119,7 @@ Fehlt die Katalogdatenbank oder kann der Server sie nicht lesen, antwortet er mi
 
 ## KI nicht erreichbar (503)
 
-Fehlt der Schlüssel, ist Langdock nicht erreichbar, läuft der Aufruf in eine Zeitüberschreitung (45 s) oder ist die Modellausgabe ungültig, antwortet die Route für beide Aktionen mit `503` und `Retry-After: 60`. Typ: `ChatUnavailable`.
+Fehlt der Schlüssel, ist Langdock nicht erreichbar, läuft der Aufruf in eine Zeitüberschreitung (45 s je Versuch, 50 s für die gesamte Anfrage einschließlich Wiederholung) oder ist die Modellausgabe ungültig, antwortet die Route für beide Aktionen mit `503` und `Retry-After: 60`. Typ: `ChatUnavailable`.
 
 ```json
 {
@@ -137,6 +137,7 @@ Fehlt der Schlüssel, ist Langdock nicht erreichbar, läuft der Aufruf in eine Z
       "fachbereiche": ["Arbeit – Beruf"],
       "kurzbeschreibung": "…",
       "frist": { "status": "unbekannt", "datum": null },
+      "geschlossen": null,
       "url": "https://www.esf-bw.de/…",
       "seitenstand": { "geprueftAm": "2026-11-19T14:20:31.512Z", "geaendertAm": null }
     }
@@ -144,6 +145,6 @@ Fehlt der Schlüssel, ist Langdock nicht erreichbar, läuft der Aufruf in eine Z
 }
 ```
 
-`seitenstand` (Treffer und Katalog) stammt aus `data/database.sqlite` und enthält den letzten erfolgreichen Abruf der Programmseite und die letzte erkannte Änderung als ISO-Zeitpunkte. Ohne erfolgreichen Abruf ist `seitenstand` gleich `null`.
+`seitenstand` (Treffer und Katalog) stammt aus `data/database.sqlite` und enthält den letzten erfolgreichen Abruf der Programmseite und die letzte erkannte Änderung als ISO-Zeitpunkte. Ohne erfolgreichen Abruf ist `seitenstand` gleich `null`. `geschlossen` nennt den Grund, wenn man sich nicht mehr bewerben kann, z. B. „Antragsfrist am 01.10.2026 abgelaufen“.
 
 Oberfläche: Bei `code === "KI_NICHT_ERREICHBAR"` `reply` als Chatnachricht anzeigen und `catalog` statt der Trefferkarten listen, ohne Status-Badge, weil nichts bewertet wurde. Die Nachricht der VHS bleibt im Verlauf, damit sie sie später erneut senden kann.

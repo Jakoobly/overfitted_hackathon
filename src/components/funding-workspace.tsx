@@ -403,7 +403,9 @@ export function FundingWorkspace() {
                     )}
                     <SeitenstandHint stand={entry.seitenstand} />
                     <div className="programme-actions">
-                      <span className="programme-description">{formatFrist(entry.frist)}</span>
+                      <span className="programme-description">
+                        {entry.geschlossen ? <strong>Nicht verfügbar: {entry.geschlossen}</strong> : formatFrist(entry.frist)}
+                      </span>
                       {entry.url && /^https?:\/\//i.test(entry.url) && (
                         <a href={entry.url} target="_blank" rel="noreferrer">Programmseite ↗</a>
                       )}

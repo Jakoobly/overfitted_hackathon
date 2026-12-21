@@ -235,11 +235,14 @@ async function fetchSource(source) {
   if (prev?.last_modified) headers['If-Modified-Since'] = prev.last_modified;
   const save = (ergebnis, f = {}) => insertFetch.get(source.id, now(), ergebnis, f.status ?? null, f.type ?? null, f.etag ?? null, f.lastModified ?? null, f.hash ?? null, f.text ?? null, f.hinweis ?? null).id;
 
-  let res;
+  // Auch das Lesen des Inhalts kann abbrechen oder in die Zeitüberschreitung laufen
+  let res, body = null;
   try {
     res = await fetch(source.url, { headers, redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.ok) body = Buffer.from(await res.arrayBuffer());
+    else await res.body?.cancel();
   } catch (e) {
-    return { ergebnis: 'fehler', abrufId: save('fehler', { hinweis: `${e.name}: ${e.message}`.slice(0, 200) }) };
+    return { ergebnis: 'fehler', abrufId: save('fehler', { status: res?.status, hinweis: `${e.name}: ${e.message}`.slice(0, 200) }) };
   }
   const meta = { status: res.status, type: res.headers.get('content-type'), etag: res.headers.get('etag'), lastModified: res.headers.get('last-modified') };
   if (res.status === 304) return { ergebnis: 'unveraendert', abrufId: save('unveraendert', { ...meta, hash: prev.text_hash, hinweis: 'HTTP 304' }) };
@@ -247,12 +250,11 @@ async function fetchSource(source) {
 
   let text, hinweis = null;
   if ((meta.type ?? '').includes('pdf')) {
-    const buf = Buffer.from(await res.arrayBuffer());
-    meta.hash = crypto.createHash('sha256').update(buf).digest('hex');
+    meta.hash = crypto.createHash('sha256').update(body).digest('hex');
     text = null;
     hinweis = 'PDF: nur Prüfsumme, kein Text';
   } else {
-    text = htmlToText(await res.text());
+    text = htmlToText(new TextDecoder().decode(body));
     meta.hash = crypto.createHash('sha256').update(text).digest('hex');
   }
   if (res.redirected) hinweis = [hinweis, `umgeleitet auf ${res.url}`].filter(Boolean).join('; ');

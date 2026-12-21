@@ -52,17 +52,32 @@ const address = (t: string) =>
     ? ok(t)
     : fail("Bitte Straße mit Hausnummer sowie fünfstellige PLZ und Ort angeben.");
 
+/** Einheiten nur als eigenes Wort, damit „20 Kurse“ nicht als 20 k zählt. */
+const UNITS: [RegExp, number][] = [
+  [/^\s*(?:k|tsd|tausend|t(?=\s*(?:€|eur))|[kt](?=eur))(?:(?!\p{L})|(?=eur))/iu, 1_000],
+  [/^\s*(?:mrd|milliarden?)(?!\p{L})/iu, 1_000_000_000],
+  [/^\s*(?:mio|mill|million(?:en)?)(?!\p{L})/iu, 1_000_000],
+];
+
+/** Liest genau eine nicht negative Zahl. Mehrdeutige Eingaben (mehrere Zahlen, Minus, Prozent) ergeben null. */
 function parseNumber(t: string): number | null {
-  const m = t.replace(/\s/g, "").match(/(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?(k|tsd|tausend)?/i);
+  const tokens = [...t.matchAll(/\d(?:[\d.,]|\s(?=\d{3}(?!\d)))*/g)];
+  if (tokens.length !== 1) return null;
+  const [token] = tokens;
+  if (/[-–−]\s*$/.test(t.slice(0, token.index))) return null;
+  const m = token[0].replace(/[.,]+$/, "").match(/^(\d{1,3}(?:[.\s]\d{3})+|\d+)(?:[.,](\d{1,2}))?$/);
   if (!m) return null;
-  const n = Number(m[1].replace(/\./g, "") + (m[2] ? `.${m[2]}` : ""));
-  return m[3] ? n * 1000 : n;
+  const n = Number(m[1].replace(/[.\s]/g, "") + (m[2] ? `.${m[2]}` : ""));
+  const rest = t.slice(token.index + token[0].length);
+  if (/^\s*(?:%|prozent)/i.test(rest)) return null;
+  const factor = UNITS.find(([unit]) => unit.test(rest))?.[1] ?? 1;
+  return Math.round(n * factor * 100) / 100;
 }
 
 function integer(min: number, max: number, unit: string, rule?: string) {
   return (t: string) => {
     const n = parseNumber(t);
-    if (n === null || !Number.isInteger(n)) return fail(`Bitte eine ganze Zahl (${unit}) angeben.`);
+    if (n === null || !Number.isInteger(n)) return fail(`Bitte genau eine ganze Zahl (${unit}) angeben.`);
     if (n < min || n > max) return fail(rule ?? `Bitte eine Zahl zwischen ${min} und ${max} angeben.`);
     return ok(n);
   };
@@ -71,7 +86,7 @@ function integer(min: number, max: number, unit: string, rule?: string) {
 function amount(max = Infinity, rule?: string) {
   return (t: string) => {
     const n = parseNumber(t);
-    if (n === null) return fail("Bitte einen Betrag in Euro angeben.");
+    if (n === null) return fail("Bitte genau einen Betrag in Euro angeben, ohne Minuszeichen.");
     if (n < 0 || n > max) return fail(rule ?? "Der Betrag ist nicht zulässig.");
     return ok(n);
   };
@@ -83,7 +98,7 @@ function parseMonth(t: string): string | null {
   if (iso) return `${iso[1]}-${iso[2]}`;
   const num = s.match(/\b(0?[1-9]|1[0-2])\s*[./]\s*(20\d{2})\b/);
   if (num) return `${num[2]}-${num[1].padStart(2, "0")}`;
-  const idx = MONATE.findIndex((m) => s.includes(m.toLowerCase()) || s.includes(m.toLowerCase().slice(0, 3) + "."));
+  const idx = MONATE.findIndex((m) => s.includes(m.toLowerCase()) || s.includes(m.toLowerCase().slice(0, 3) + ".") || (m === "September" && /\bsept\b/.test(s)));
   const year = s.match(/\b(20\d{2})\b/);
   if (idx >= 0 && year) return `${year[1]}-${String(idx + 1).padStart(2, "0")}`;
   return null;
@@ -123,8 +138,10 @@ function date(rule: (d: string, a: Answers) => string | null) {
 
 function choice(options: Record<string, RegExp>, hint: string) {
   return (t: string) => {
-    const hit = Object.entries(options).find(([, re]) => re.test(t.toLowerCase()));
-    return hit ? ok(hit[0]) : fail(hint);
+    // Verneintes zählt nicht („privat, nicht öffentlich“), mehrere Treffer sind mehrdeutig.
+    const stated = t.toLowerCase().replace(/(?<!\p{L})(?:nicht|kein\p{L}*)\s+\S+/gu, "");
+    const hits = Object.entries(options).filter(([, re]) => re.test(stated));
+    return hits.length === 1 ? ok(hits[0][0]) : fail(hint);
   };
 }
 
@@ -228,7 +245,8 @@ export const questionsFor = (programmeId: string) => QUESTION_SETS[programmeId] 
 const SKIP = /^(überspringen|ueberspringen|weiß nicht|weiss nicht|später|spaeter|unbekannt|-)$/i;
 const BACK = /^zurück$|^zurueck$/i;
 const CANCEL = /^(abbrechen|stopp|stop|beenden)$/i;
-const ACCEPT = /^(ja|j|ok|okay|passt|stimmt|übernehmen|uebernehmen)\b/i;
+/** Nur reine Zustimmung. „ja, aber 20.000 Euro“ wird als neue Angabe gelesen. */
+const ACCEPT = /^(?:ja|j|ok|okay|passt|stimmt|übernehmen|uebernehmen)(?:[\s,]+(?:ja|bitte|gerne?|danke|das|so|passt|stimmt|übernehmen|uebernehmen))*[\s.!]*$/i;
 
 function questionText(q: Question, nr: number, total: number, profile: Profile) {
   const suggestion = q.vorschlag?.(profile);
