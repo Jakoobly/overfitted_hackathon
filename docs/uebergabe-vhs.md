@@ -149,4 +149,6 @@ Für den Betrieb benennt die VHS noch Ansprechpersonen für Datenpflege (Katalog
 - Angaben von den Programmseiten fließen erst nach menschlicher Freigabe ein. Bisher ist keine Extraktion freigegeben.
 - Gesprächsverlauf und Antragsangaben liegen nur im Browser und gehen beim Neuladen verloren.
 - Das Anfrage-Limit zählt je Serverinstanz im Arbeitsspeicher (siehe „Schutz vor Missbrauch“).
+- Offen: Das Limit pro IP liest die Adresse aus dem ersten Eintrag von `X-Forwarded-For`. Diesen Header setzt der Client selbst, ein Skript kann das Limit also umgehen. Behebung, sobald feststeht, welcher Reverse-Proxy vor der App läuft: die Adresse nur aus dessen Header übernehmen. Bis dahin das Ausgabenlimit im Langdock-Workspace setzen.
+- Abhängigkeiten werden nicht automatisch geprüft. Vor jeder Bereitstellung `npm audit` ausführen und die Sicherheitshinweise von Next.js prüfen (github.com/vercel/next.js/security/advisories). `npm audit` zeigte die Next.js-Hinweise vom 15. Dezember 2026 nicht an. Stand 22. Dezember 2026: Next.js 16.5.3, damit sind alle bekannten Hinweise behoben. Lint, Typecheck, Build und alle 50 Tests inklusive Browsertests liefen durch.
 - Die Katalogdatenbank ist eine Binärdatei im Repository: parallele Änderungen lassen sich nicht zusammenführen.
