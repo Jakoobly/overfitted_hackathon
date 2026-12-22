@@ -8,6 +8,7 @@ import {
   type Profile,
 } from "@/lib/chat/contract";
 import { availability, catalogForSearch, seitenstand, today, type Catalogue, type Programme } from "./catalog";
+import { withoutApplicationData } from "./application";
 import { CHECKLIST_TASK, checklistOutputSchema, renderChecklist } from "./checklist";
 import { generateStructured } from "./langdock";
 
@@ -35,6 +36,7 @@ Antworte auf Deutsch, in der Sie-Form, sachlich und kurz: höchstens etwa 60 Wö
 Fakten zu Programmen (Fristen, Unterlagen, Beträge, Förderquoten, URLs, Bedingungen) stammen ausschließlich aus dem Katalog unten. Erfinde nichts.
 Fehlt eine Angabe im Katalog (z. B. "unterlagen": null), schreibe "bei der Förderstelle prüfen" und nenne, falls vorhanden, die Programmwebsite. Liste dann KEINE vermuteten oder üblichen Unterlagen, Formulare oder Fristen auf.
 Eine Voraussetzung gilt nur als erfüllt, wenn das Projektprofil sie ausdrücklich belegt. Alles andere ist "noch zu klären".
+Angaben aus der Antragserfassung sind im Verlauf aus Datenschutzgründen ausgeblendet. Fragt die VHS danach, verweise auf die Zusammenfassung im Chat.
 Heutiges Datum: ${today()}. Der Förderfinder sucht nur Programme, für die man sich jetzt noch bewerben kann, für Projekte, die noch nicht begonnen haben.`;
 
 const SEARCH_RULES = `
@@ -91,7 +93,7 @@ function pastStartResponse(profile: Profile, start: string): ChatResponse {
 }
 
 function historyInput(history: HistoryEntry[]) {
-  return history.slice(-MAX_HISTORY).map(({ role, text }) => ({ role, content: text }));
+  return withoutApplicationData(history.slice(-MAX_HISTORY)).map(({ role, text }) => ({ role, content: text }));
 }
 
 /** Programme mit regionaler Förderung passen nicht zu einem anderen bekannten Bundesland. */

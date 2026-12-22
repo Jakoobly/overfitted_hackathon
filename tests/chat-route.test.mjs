@@ -595,6 +595,47 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
       assert.equal("application" in res.data, false, "state stays unchanged in the browser");
     });
 
+    test("answers and summary of the interview are never sent to the model", async () => {
+      const history = [];
+      const say = async (application, message) => {
+        const { data } = await answer(application, message);
+        history.push({ role: "user", text: message }, { role: "assistant", text: data.reply });
+        return data.application;
+      };
+      const ask = async (message, application = null) => {
+        langdock.respond(modelJson({ reply: "Antwort.", profile, neueSuche: false, treffer: [] }));
+        const recent = history.slice(-20);
+        const res = await chat(app.base, { action: "message", message, profile, history: recent, application });
+        assert.equal(res.status, 200);
+        const { input, instructions } = langdock.requests[0].body;
+        const sent = JSON.stringify(input) + instructions;
+        for (const secret of ["Sonnenfeld", "998877", "erika@", "Tablet-Treff Neckar", "1.777"]) assert.ok(!sent.includes(secret), secret);
+        assert.equal(input.length, recent.length + 1);
+        return input.map((entry) => entry.content);
+      };
+
+      history.push({ role: "user", text: "Wir planen einen Digitalkurs." }, { role: "assistant", text: "Gern." });
+      const started = await start(IDEE);
+      history.push({ role: "user", text: "Antrag erfassen" }, { role: "assistant", text: started.data.reply });
+      let state = started.data.application;
+      for (const a of ["Träger Sonnenfeld e. V.", "Erika Sonnenfeld", "0711 998877 falsch", "0711 998877", "erika@vhs.de"]) state = await say(state, a);
+      const during = await ask("Was ist mit Projekttitel gemeint?", state);
+      assert.equal(during[0], "Wir planen einen Digitalkurs.");
+      assert.equal(during[2], "Antrag erfassen");
+      assert.match(during.at(-2), /Frage 5\/10: Wie soll das Projekt heißen/);
+
+      for (const a of ["Tablet-Treff Neckar", "März 2027", "Dezember 2027", "60", "ja", "1.777"]) state = await say(state, a);
+      assert.equal(state, null);
+      assert.match(history.at(-1).text, /Erika Sonnenfeld/);
+      history.push({ role: "user", text: "Danke, wie geht es weiter" }, { role: "assistant", text: "So." });
+      const after = await ask("Welche Frist gilt?");
+      assert.ok(after.includes("Danke, wie geht es weiter"), "messages after the interview stay");
+
+      // Gekürzter Verlauf: Vor der ersten Antwort fehlt die Frage
+      history.splice(0, history.findIndex((entry) => entry.text === "0711 998877"));
+      assert.equal((await ask("Welche Frist gilt?"))[0], "[Antragsangabe ausgeblendet]");
+    });
+
     test("an unknown programme cannot be started", async () => {
       const res = await start("gibt-es-nicht");
       assert.equal(res.status, 404);

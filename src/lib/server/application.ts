@@ -1,6 +1,6 @@
 // Antragsinterview: feste Fragen je Programm, Formatprüfung im Server, Zusammenfassung am Ende.
 // Das Modell wird nur für Rückfragen der VHS während des Interviews gebraucht.
-import type { ApplicationState, ApplicationValue, ChatResponse, Profile } from "@/lib/chat/contract";
+import type { ApplicationState, ApplicationValue, ChatResponse, HistoryEntry, Profile } from "@/lib/chat/contract";
 import { today, type Catalogue, type Programme } from "./catalog";
 
 type Answers = ApplicationState["antworten"];
@@ -279,6 +279,25 @@ export function currentQuestion(state: ApplicationState, profile: Profile) {
 /** Sieht die Nachricht nach einer Frage an den Förderfinder aus statt nach einer Antwort? */
 export const isQuestion = (message: string) => /\?\s*$/.test(message.trim());
 
+const SUMMARY_START = "Ihre Angaben für „";
+const isSummary = (entry?: HistoryEntry) => entry?.role === "assistant" && entry.text.startsWith(SUMMARY_START);
+const asksQuestion = (entry?: HistoryEntry) => entry?.role === "assistant" && /(?:^|\s)Frage \d+\/\d+: /.test(entry.text);
+
+/**
+ * Verlauf für das Modell ohne Antragsangaben, denn sie enthalten Kontaktdaten. Fragen des Interviews und
+ * Zwischenfragen der VHS bleiben. Fehlt vor der ersten Nachricht die Frage, weil der Verlauf gekürzt ist,
+ * entscheidet die Reaktion darauf.
+ */
+export function withoutApplicationData(history: HistoryEntry[]): HistoryEntry[] {
+  return history.map((entry, i) => {
+    if (isSummary(entry)) return { ...entry, text: "[Zusammenfassung der Antragsangaben ausgeblendet]" };
+    if (entry.role !== "user" || isQuestion(entry.text)) return entry;
+    const next = history[i + 1];
+    const answered = i > 0 ? asksQuestion(history[i - 1]) : asksQuestion(next) || isSummary(next);
+    return answered ? { ...entry, text: "[Antragsangabe ausgeblendet]" } : entry;
+  });
+}
+
 export function answerStep(state: ApplicationState, message: string, profile: Profile, catalogue: Catalogue): ChatResponse {
   const programme = catalogue.get(state.programmeId);
   if (!programme) throw new UnknownApplicationError(state.programmeId);
@@ -325,7 +344,7 @@ function summary(programme: Programme, questions: Question[], answers: Answers) 
     return `- ${q.label}: ${v === null || v === undefined ? "offen" : (q.format ?? String)(v)}`;
   });
   const open = questions.filter((q) => answers[q.id] === null || answers[q.id] === undefined).length;
-  const parts = [`Ihre Angaben für „${programme.titel}“:\n${lines.join("\n")}`];
+  const parts = [`${SUMMARY_START}${programme.titel}“:\n${lines.join("\n")}`];
 
   if (programme.id === "esf-fachkursfoerderung-baden-wuerttemberg" && answers.gebuehr != null && answers.teilnehmende != null) {
     const each = Number(answers.gebuehr) * ESF_RATE;
