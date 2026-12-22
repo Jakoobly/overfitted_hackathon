@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import {
   emptyProfile,
   MAX_HISTORY_ENTRIES,
@@ -17,6 +17,7 @@ import {
   type Match,
   type Profile,
 } from "@/lib/chat/contract";
+import { clearSession, loadSession, saveSession, SESSION_DAYS, type Session } from "@/lib/chat/session";
 
 const greeting: HistoryEntry = {
   role: "assistant",
@@ -57,16 +58,32 @@ function SeitenstandHint({ stand }: { stand: Match["seitenstand"] }) {
   );
 }
 
+const noSubscription = () => () => {};
+let sessionAtLoad: Session | null | undefined;
+/** Liest den Browserspeicher einmal pro Seitenaufruf, damit späteres Speichern nichts neu startet. */
+const readSessionAtLoad = () => (sessionAtLoad === undefined ? (sessionAtLoad = loadSession()) : sessionAtLoad);
+
+/**
+ * Der Server kennt den gespeicherten Stand nicht. Gibt es einen, startet der Arbeitsbereich nach der
+ * Hydration über den key damit neu. Ohne Stand bleibt er bestehen, samt bereits getipptem Text.
+ */
 export function FundingWorkspace() {
-  const [messages, setMessages] = useState<HistoryEntry[]>([]);
+  const restored = useSyncExternalStore(noSubscription, readSessionAtLoad, () => null);
+  const [resets, setResets] = useState(0);
+  const saved = resets === 0 ? restored : null;
+  return <Workspace key={`${resets}-${saved !== null}`} saved={saved} onReset={() => setResets((count) => count + 1)} />;
+}
+
+function Workspace({ saved, onReset }: { saved: Session | null; onReset: () => void }) {
+  const [messages, setMessages] = useState<HistoryEntry[]>(saved?.messages ?? []);
   const [draft, setDraft] = useState("");
-  const [profile, setProfile] = useState<Profile>();
+  const [profile, setProfile] = useState<Profile | undefined>(saved?.profile);
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
-  const [matches, setMatches] = useState<Match[] | null>(null);
-  const [selectedProgramme, setSelectedProgramme] = useState<ChatResponse["selectedProgramme"]>();
+  const [matches, setMatches] = useState<Match[] | null>(saved?.matches ?? null);
+  const [selectedProgramme, setSelectedProgramme] = useState<ChatResponse["selectedProgramme"]>(saved?.selectedProgramme);
   /** Laufendes Antragsinterview, null = keins. */
-  const [application, setApplication] = useState<ApplicationState | null>(null);
+  const [application, setApplication] = useState<ApplicationState | null>(saved?.application ?? null);
   const [pendingTurn, setPendingTurn] = useState<{ message: HistoryEntry; recheck: boolean } | null>(null);
   const [error, setError] = useState("");
   /** Katalog ohne Bewertung, solange die KI-Anbindung gestört ist. */
@@ -83,6 +100,12 @@ export function FundingWorkspace() {
     const log = conversation.current;
     if (log) log.scrollTop = log.scrollHeight;
   }, [messages, pendingTurn]);
+
+  // Jede Änderung am Stand kommt mit neuen Nachrichten. Bloßes Öffnen verlängert die Frist nicht.
+  useEffect(() => {
+    if (messages.length === 0 || messages === saved?.messages) return;
+    saveSession({ messages, profile, matches, selectedProgramme, application });
+  }, [saved, messages, profile, matches, selectedProgramme, application]);
 
   useEffect(() => {
     if (editingProfile) projectInput.current?.focus();
@@ -148,6 +171,12 @@ export function FundingWorkspace() {
     } finally {
       setPendingTurn(null);
     }
+  }
+
+  function reset() {
+    if (pending || !window.confirm("Chatverlauf, Projekteckdaten und Antragsangaben löschen und neu beginnen?")) return;
+    clearSession();
+    onReset();
   }
 
   function closeProfileForm() {
@@ -241,6 +270,9 @@ export function FundingWorkspace() {
         <section className="panel chat" id="beratung" tabIndex={-1} aria-labelledby="chat-title">
           <header className="panel-header">
             <h2 id="chat-title">Ihr Projekt</h2>
+            {messages.length > 0 && (
+              <button className="programme-action" type="button" disabled={pending} onClick={reset}>Neu beginnen</button>
+            )}
           </header>
           {selectedProgramme && (
             <div className="chat-context">
@@ -293,6 +325,9 @@ export function FundingWorkspace() {
             />
             <button className="send-button" type="submit" disabled={pending || !draft.trim()}>Senden</button>
           </form>
+          <p className="storage-hint">
+            Ihr Stand bleibt {SESSION_DAYS} Tage nach der letzten Nachricht in diesem Browser gespeichert. An gemeinsam genutzten Geräten zum Schluss „Neu beginnen“ wählen.
+          </p>
         </section>
         <section className="panel" aria-labelledby="matches-title">
           <header className="panel-header">

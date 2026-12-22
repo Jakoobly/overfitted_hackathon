@@ -12,7 +12,11 @@ Der Förderfinder sucht nur Programme, für die man sich laut Katalog jetzt noch
 
 ### Antragsangaben erfassen
 
-Nach „Antrag vorbereiten“ fragt der Chat über den Button „Antrag erfassen“ über dem Eingabefeld die Antragsangaben Frage für Frage ab. Während der Erfassung stehen dort „Überspringen“, „Zurück“ und „Abbrechen“ als fertige Antworten bereit. Für die ESF-Fachkursförderung stammen die 14 Fragen aus dem Antragsvordruck (Stand November 2026), mit Prüfung von 8 bis 160 Unterrichtseinheiten, höchstens 6.000 Euro Kursgebühr und Kursbeginn in der Förderrunde 01.09.2026 bis 31.08.2027. Am Ende berechnet der Chat den Zuschuss (45 %) und warnt unter 10.000 Euro. Für alle anderen Programme gibt es 10 allgemeine Fragen. Falsche Formate fragt der Server mit Beispiel erneut ab. Die Angaben werden nur im Browser gehalten und nicht gespeichert. Chatantworten sind auf etwa 60 Wörter begrenzt, ausführlicher nur auf Nachfrage.
+Nach „Antrag vorbereiten“ fragt der Chat über den Button „Antrag erfassen“ über dem Eingabefeld die Antragsangaben Frage für Frage ab. Während der Erfassung stehen dort „Überspringen“, „Zurück“ und „Abbrechen“ als fertige Antworten bereit. Für die ESF-Fachkursförderung stammen die 14 Fragen aus dem Antragsvordruck (Stand November 2026), mit Prüfung von 8 bis 160 Unterrichtseinheiten, höchstens 6.000 Euro Kursgebühr und Kursbeginn in der Förderrunde 01.09.2026 bis 31.08.2027. Am Ende berechnet der Chat den Zuschuss (45 %) und warnt unter 10.000 Euro. Für alle anderen Programme gibt es 10 allgemeine Fragen. Falsche Formate fragt der Server mit Beispiel erneut ab. Die Angaben liegen nur im Browser (siehe „Gespeicherter Stand im Browser“). Chatantworten sind auf etwa 60 Wörter begrenzt, ausführlicher nur auf Nachfrage.
+
+### Gespeicherter Stand im Browser
+
+Chatverlauf, Projekteckdaten, Treffer, Programmauswahl und Antragsangaben bleiben nach dem Neuladen erhalten. Sie liegen unverschlüsselt im `localStorage` des verwendeten Browsers unter `vhs-foerderfinder:stand`, einschließlich Name, Telefonnummer und E-Mail der Ansprechperson. Der Server speichert sie nicht, erhält sie aber wie bisher mit jeder Chatanfrage. Sieben Tage nach der letzten Nachricht verfällt der Stand und wird beim nächsten Öffnen der Seite gelöscht. **Neu beginnen** löscht ihn nach einer Rückfrage sofort. An gemeinsam genutzten Geräten sollte man das zum Schluss tun, darauf weist die Oberfläche hin. Andere Geräte und Browser sehen den Stand nicht. Bei mehreren offenen Tabs bleibt der zuletzt geänderte Stand gespeichert. Ob die VHS den Speicher in ihrer Datenschutzerklärung nennen muss, ist vor der Veröffentlichung zu klären.
 
 ### Schutz vor Missbrauch
 
@@ -147,7 +151,7 @@ Für den Betrieb benennt die VHS noch Ansprechpersonen für Datenpflege (Katalog
 - Bewertungen und Antworten kommen vom Sprachmodell und schwanken zwischen Läufen. Fördervoraussetzungen sind fachlich bei der Förderstelle zu bestätigen. Darauf weist die App bei den Treffern hin.
 - Belegte Antragsunterlagen sind bisher nur für die ESF-Fachkursförderung Baden-Württemberg gepflegt. Bei den anderen Programmen verweist die Checkliste auf die Förderstelle.
 - Angaben von den Programmseiten fließen erst nach menschlicher Freigabe ein. Bisher ist keine Extraktion freigegeben.
-- Gesprächsverlauf und Antragsangaben liegen nur im Browser und gehen beim Neuladen verloren.
+- Gesprächsverlauf und Antragsangaben liegen sieben Tage nur in dem Browser, in dem sie eingegeben wurden. Ein Export fehlt.
 - Das Anfrage-Limit zählt je Serverinstanz im Arbeitsspeicher (siehe „Schutz vor Missbrauch“).
 - Offen: Das Limit pro IP liest die Adresse aus dem ersten Eintrag von `X-Forwarded-For`. Diesen Header setzt der Client selbst, ein Skript kann das Limit also umgehen. Behebung, sobald feststeht, welcher Reverse-Proxy vor der App läuft: die Adresse nur aus dessen Header übernehmen. Bis dahin das Ausgabenlimit im Langdock-Workspace setzen.
 - Abhängigkeiten werden nicht automatisch geprüft. Vor jeder Bereitstellung `npm audit` ausführen und die Sicherheitshinweise von Next.js prüfen (github.com/vercel/next.js/security/advisories). `npm audit` zeigte die Next.js-Hinweise vom 15. Dezember 2026 nicht an. Stand 22. Dezember 2026: Next.js 16.5.3, damit sind alle bekannten Hinweise behoben. Lint, Typecheck, Build und alle 50 Tests inklusive Browsertests liefen durch.

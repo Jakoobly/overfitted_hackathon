@@ -756,6 +756,69 @@ describe("POST /api/chat", { timeout: 180_000 }, () => {
         assert.equal(langdock.requests.length, 2);
       });
 
+      test("restores the saved state after a reload, drops it after seven days and on reset", async (t) => {
+        langdock.respond(
+          modelJson({
+            reply: "Hier ist Ihr Treffer.",
+            profile,
+            neueSuche: true,
+            treffer: [{ programmeId: ESF, status: "passend", begruendung: "Passt.", offenePunkte: [], anpassung: null }],
+          }),
+          checklist([]),
+        );
+        const page = await openWorkspace(t);
+        const chatLog = page.getByRole("log", { name: "Chatverlauf" });
+        const send = async (text) => {
+          await page.getByRole("textbox", { name: "Ihre Nachricht" }).fill(text);
+          await page.getByRole("button", { name: "Senden", exact: true }).click();
+        };
+        await send(profile.vorhaben);
+        await page.getByRole("button", { name: "Antrag vorbereiten" }).click();
+        await page.getByRole("button", { name: "Antrag erfassen", exact: true }).click();
+        await chatLog.getByText(/Frage 1\/14/).waitFor();
+        await send("Volkshochschule Heilbronn e. V.");
+        await chatLog.getByText(/Frage 2\/14/).waitFor();
+
+        await page.reload();
+        await chatLog.getByText("Hier ist Ihr Treffer.").waitFor();
+        await page.getByText("Antrag erfassen: Frage 2 von 14").waitFor();
+        await page.getByRole("button", { name: "Im Chat ausgewählt" }).waitFor();
+        assert.match(await page.locator("dl").textContent(), /15\.000,00/);
+        await send("Kirchbrunnenstraße 12, 74072 Heilbronn");
+        await chatLog.getByText(/Frage 3\/14/).waitFor();
+
+        const key = "vhs-foerderfinder:stand";
+        const stored = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k)), key);
+        const age = (days) => page.evaluate(([k, ms]) => {
+          const session = JSON.parse(localStorage.getItem(k));
+          localStorage.setItem(k, JSON.stringify({ ...session, savedAt: Date.now() - ms }));
+        }, [key, days * 24 * 60 * 60 * 1000]);
+        assert.equal((await stored()).application.antworten.traeger, "Volkshochschule Heilbronn e. V.");
+
+        await age(6);
+        const { savedAt } = await stored();
+        await page.reload();
+        await chatLog.getByText(/Frage 3\/14/).waitFor();
+        assert.equal((await stored()).savedAt, savedAt, "opening the page does not extend the period");
+
+        page.once("dialog", (dialog) => dialog.dismiss());
+        await page.getByRole("button", { name: "Neu beginnen" }).click();
+        assert.ok(await stored(), "cancelling keeps the state");
+        const backup = JSON.stringify(await stored());
+        page.once("dialog", (dialog) => dialog.accept());
+        await page.getByRole("button", { name: "Neu beginnen" }).click();
+        await chatLog.getByText(/Frage 3\/14/).waitFor({ state: "detached" });
+        assert.equal(await stored(), null);
+
+        for (const [name, value] of [["expired", backup], ["unreadable", "{kaputt"]]) {
+          await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, value]);
+          if (name === "expired") await age(8);
+          await page.reload();
+          await page.waitForFunction((k) => localStorage.getItem(k) === null, key);
+          assert.equal(await chatLog.locator(".message").count(), 1, name);
+        }
+      });
+
       test("shows the catalogue when the model service is unavailable", async (t) => {
         langdock.respond({ status: 401 });
         const page = await openWorkspace(t);
